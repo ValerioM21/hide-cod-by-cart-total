@@ -21,9 +21,10 @@ export default function App() {
   return (
     <div className={styles.index}>
       <div className={styles.content}>
-        <h1 className={styles.heading}>A short heading about [your app]</h1>
+        <h1 className={styles.heading}>Hide COD by Cart Total</h1>
         <p className={styles.text}>
-          A tagline about [your app] that describes your value proposition.
+          Automatically hide Cash on Delivery at checkout when the cart total is
+          above a limit you set.
         </p>
         {showForm && (
           <Form className={styles.form} method="post" action="/auth/login">
@@ -39,16 +40,16 @@ export default function App() {
         )}
         <ul className={styles.list}>
           <li>
-            <strong>Product feature</strong>. Some detail about your feature and
-            its benefit to your customer.
+            <strong>Cart-total threshold</strong>. Cash on Delivery is hidden at
+            checkout whenever the cart total is above the limit you set.
           </li>
           <li>
-            <strong>Product feature</strong>. Some detail about your feature and
-            its benefit to your customer.
+            <strong>One field to configure</strong>. Set and change your
+            threshold from the app. No theme edits, no code.
           </li>
           <li>
-            <strong>Product feature</strong>. Some detail about your feature and
-            its benefit to your customer.
+            <strong>Native to checkout</strong>. The rule runs inside Shopify
+            checkout, and you can turn it on or off anytime.
           </li>
         </ul>
       </div>
