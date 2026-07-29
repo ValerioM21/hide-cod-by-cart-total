@@ -32,7 +32,7 @@ export default function Privacy() {
         This policy explains what data the Shopify app "Hide COD by Cart Total"
         (the "App") accesses, what it stores, and how a merchant can have it
         deleted. The App is operated by Valerio Manca, an independent developer
-        based in Italy.
+        based in Sassari, Italy.
       </p>
 
       <h2 style={styles.h2}>What the App does</h2>
@@ -60,6 +60,31 @@ export default function Privacy() {
         The threshold configured by the merchant is not stored by the App. It is
         saved as a metafield on the merchant's own store, on Shopify's
         infrastructure.
+      </p>
+
+      <h2 style={styles.h2}>Server logs</h2>
+      <p>
+        Like any web service, the App and its hosting platform generate standard
+        server logs when a request is made. These logs may contain an IP
+        address, a timestamp, the requested path, and the browser user agent.
+        They are used only to operate, debug, and secure the service. They are
+        not used for analytics, profiling, or marketing, are not combined with
+        any other data, and are not shared with anyone.
+      </p>
+
+      <h2 style={styles.h2}>How the data is used</h2>
+      <p>
+        The data described above is used for one purpose only: to authenticate
+        the App with the merchant's store and to run the payment rule the
+        merchant has configured. It is not used for profiling, advertising,
+        market research, or model training, and it is not sold.
+      </p>
+
+      <h2 style={styles.h2}>Cookies</h2>
+      <p>
+        The App sets no advertising, analytics, or tracking cookies. Only the
+        cookies strictly necessary for Shopify's authentication flow may be set
+        while a merchant is signing in.
       </p>
 
       <h2 style={styles.h2}>What the App does not collect</h2>
@@ -120,7 +145,8 @@ export default function Privacy() {
 
       <h2 style={styles.h2}>Contact</h2>
       <p>
-        Valerio Manca —{" "}
+        Valerio Manca — Sassari, Italy
+        <br />
         <a href="mailto:shopifydev2026@gmail.com">shopifydev2026@gmail.com</a>
       </p>
     </main>
