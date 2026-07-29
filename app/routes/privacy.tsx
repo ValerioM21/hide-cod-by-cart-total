@@ -147,7 +147,7 @@ export default function Privacy() {
       <p>
         Valerio Manca — Sassari, Italy
         <br />
-        <a href="mailto:shopifydev2026@gmail.com">shopifydev2026@gmail.com</a>
+        <a href="mailto:mancavalerio1@gmail.com">mancavalerio1@gmail.com</a>
       </p>
     </main>
   );
