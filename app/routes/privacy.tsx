@@ -1,0 +1,128 @@
+export const meta = () => [
+  { title: "Privacy Policy — Hide COD by Cart Total" },
+  { name: "robots", content: "noindex" },
+];
+
+const UPDATED = "July 29, 2026";
+
+const styles = {
+  main: {
+    fontFamily:
+      "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+    lineHeight: 1.6,
+    color: "#202223",
+    maxWidth: "48rem",
+    margin: "0 auto",
+    padding: "3rem 1.5rem 5rem",
+  },
+  h1: { fontSize: "2rem", marginBottom: "0.25rem" },
+  updated: { color: "#6d7175", fontSize: "0.9rem", marginTop: 0 },
+  h2: { fontSize: "1.15rem", marginTop: "2.25rem", marginBottom: "0.5rem" },
+} as const;
+
+export default function Privacy() {
+  return (
+    <main style={styles.main}>
+      <h1 style={styles.h1}>Privacy Policy</h1>
+      <p style={styles.updated}>
+        Hide COD by Cart Total — last updated {UPDATED}
+      </p>
+
+      <p>
+        This policy explains what data the Shopify app "Hide COD by Cart Total"
+        (the "App") accesses, what it stores, and how a merchant can have it
+        deleted. The App is operated by Valerio Manca, an independent developer
+        based in Italy.
+      </p>
+
+      <h2 style={styles.h2}>What the App does</h2>
+      <p>
+        The App hides the Cash on Delivery payment method at checkout when the
+        cart total is above a threshold chosen by the merchant. It does this
+        with a Shopify Function that runs inside Shopify's own checkout.
+      </p>
+
+      <h2 style={styles.h2}>What the App stores</h2>
+      <p>
+        When a merchant installs the App, Shopify issues an access token so the
+        App can act on the store's behalf. The App stores only the data needed
+        to keep that connection working:
+      </p>
+      <ul>
+        <li>the store's myshopify.com domain;</li>
+        <li>
+          the offline access token and refresh token issued by Shopify, together
+          with their expiry dates, the granted scopes, and the OAuth state
+          value.
+        </li>
+      </ul>
+      <p>
+        The threshold configured by the merchant is not stored by the App. It is
+        saved as a metafield on the merchant's own store, on Shopify's
+        infrastructure.
+      </p>
+
+      <h2 style={styles.h2}>What the App does not collect</h2>
+      <p>
+        The App does not collect, store, or transmit any personal data about
+        customers or about the merchant's staff. It does not access customer
+        names, email addresses, phone numbers, shipping addresses, payment
+        details, or order history.
+      </p>
+      <p>
+        When a buyer reaches checkout, the Shopify Function reads the cart total
+        in order to decide whether Cash on Delivery should be shown. That value
+        is evaluated by Shopify at that moment and is never sent to, logged by,
+        or retained by the App.
+      </p>
+
+      <h2 style={styles.h2}>Where data is stored</h2>
+      <p>
+        Data is stored in a PostgreSQL database hosted by Render in Frankfurt,
+        Germany (European Union). Data is transmitted over TLS.
+      </p>
+
+      <h2 style={styles.h2}>Retention and deletion</h2>
+      <p>
+        When a merchant uninstalls the App, Shopify sends an uninstall
+        notification and the App deletes the stored session for that store.
+        Access tokens also expire on their own and become unusable.
+      </p>
+      <p>
+        The App implements Shopify's mandatory compliance webhooks for customer
+        data requests, customer redaction, and shop redaction. Because the App
+        holds no customer data, there is no customer data to return or erase in
+        response to those requests; the App confirms receipt and has nothing to
+        delete.
+      </p>
+
+      <h2 style={styles.h2}>Sharing with third parties</h2>
+      <p>
+        The App does not sell, rent, or share data with third parties for
+        advertising or any other purpose. The only processors involved are
+        Shopify, which provides the platform and issues the access tokens, and
+        Render, which provides hosting and the database. The App uses no
+        analytics, tracking, or advertising services.
+      </p>
+
+      <h2 style={styles.h2}>Merchant rights</h2>
+      <p>
+        A merchant may request access to, correction of, or deletion of the data
+        described above by writing to the contact address below. Requests are
+        answered within 30 days.
+      </p>
+
+      <h2 style={styles.h2}>Changes to this policy</h2>
+      <p>
+        If this policy changes, the updated version is published at this address
+        and the date above is revised.
+      </p>
+
+      <h2 style={styles.h2}>Contact</h2>
+      <p>
+        Valerio Manca —{" "}
+        <a href="mailto:shopifydev2026@gmail.com">shopifydev2026@gmail.com</a>
+      </p>
+    </main>
+  );
+}
