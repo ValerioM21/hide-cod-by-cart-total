@@ -31,3 +31,4 @@ database.sqlite
 pnpm-workspace.yaml.disabled
 .react-router/
 
+*.env

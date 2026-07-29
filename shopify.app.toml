@@ -3,7 +3,7 @@
 client_id = "601a953a4e5f3a0dcc1cab9248350042"
 name = "Hide COD by Cart Total"
 handle = "hide-cod-by-cart-total"
-application_url = "https://app-01-shopify.onrender.com"
+application_url = "https://hide-cod-by-cart-total.onrender.com"
 embedded = true
 
 [build]
@@ -29,4 +29,4 @@ api_version = "2026-10"
 scopes = "write_payment_customizations"
 
 [auth]
-redirect_urls = [ "https://app-01-shopify.onrender.com/api/auth" ]
+redirect_urls = [ "https://hide-cod-by-cart-total.onrender.com/api/auth" ]
