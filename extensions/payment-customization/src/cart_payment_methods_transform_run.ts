@@ -7,35 +7,31 @@ const NO_CHANGES: CartPaymentMethodsTransformRunResult = {
   operations: [],
 };
 
-// Forma attesa del JSON salvato nel metafield di configurazione.
+// Shape of the JSON stored in the configuration metafield.
 type Configuration = {
   threshold: number;
 };
 
-// Legge la soglia dal metafield della payment customization.
-// Ritorna la soglia (number) se la config è valida, altrimenti null.
-// null = "nessuna config valida" -> il chiamante fa il fallback conservativo.
+// Returns null for any missing or invalid configuration. The caller
+// treats null as "do nothing": a misconfigured app must never break
+// a merchant's checkout.
 function readThreshold(
   input: CartPaymentMethodsTransformRunInput
 ): number | null {
-  // Il ?. copre sia metafield null/undefined (assente) in un colpo solo.
   const raw = input.paymentCustomization.metafield?.value;
 
-  // Metafield assente o value stringa vuota: nessuna configurazione.
   if (!raw) {
     return null;
   }
 
-  // Il value è una stringa grezza: la parsiamo noi, sotto il nostro try/catch.
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    // Stringa non-JSON (es. typo scritto a mano in GraphiQL): scartiamo.
+    // Not JSON: e.g. a value typed by hand in GraphiQL.
     return null;
   }
 
-  // JSON valido ma va verificato che sia un oggetto con threshold: number.
   if (
     typeof parsed !== "object" ||
     parsed === null ||
@@ -52,8 +48,8 @@ export function cartPaymentMethodsTransformRun(
 ): CartPaymentMethodsTransformRunResult {
   const threshold = readThreshold(input);
 
-  // Nessuna configurazione valida -> non modifichiamo il checkout.
-  // NB: === null, non !threshold: una soglia legittima di 0 deve passare.
+  // Compared with === null rather than a falsy check: a threshold of 0
+  // is a valid configuration and must not be discarded here.
   if (threshold === null) {
     return NO_CHANGES;
   }

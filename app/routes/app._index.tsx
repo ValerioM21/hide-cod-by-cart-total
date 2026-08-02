@@ -6,25 +6,22 @@ import { Link, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
-// Segmento :functionId della route di edit. È una stringa PASSANTE: il
-// loader di edit non la usa per nessun lookup, coincide con l'handle
-// della Function. I link devono usare questo valore letterale, NON il
-// functionId (ULID) dell'oggetto PaymentCustomization -> altrimenti 404.
+// The :functionId route segment is pass-through: the edit loader never
+// looks it up. Links must use this literal handle, not the
+// PaymentCustomization's ULID functionId, or they 404.
 const FUNCTION_HANDLE = "payment-customization";
 const BASE_PATH = `/app/payment-customization/${FUNCTION_HANDLE}`;
 
 type CustomizationRow = {
-  id: string; // parte NUMERICA del GID, pronta per i link di edit
+  id: string; // numeric part of the GID, ready for edit links
   title: string;
   enabled: boolean;
-  threshold: number | null; // null = metafield assente o malformato
+  threshold: number | null; // null = metafield missing or malformed
 };
 
-// Parsing soglia: identica difesa in profondità del loader di edit.
-// `value` = stringa json grezza -> JSON.parse in try/catch + guardia
-// esplicita. La soglia 0 è legittima (nasconde COD sopra 0), quindi
-// NON uso !threshold. Tutto ciò che non è un numero valido -> null ->
-// "Not configured" in UI.
+// Mirrors the parsing in the edit loader. Anything that is not a
+// finite number becomes null and renders as "Not configured".
+// A threshold of 0 is valid and must survive this.
 function parseThreshold(rawValue: string | null | undefined): number | null {
   if (!rawValue) return null;
   try {
@@ -34,7 +31,7 @@ function parseThreshold(rawValue: string | null | undefined): number | null {
       return Number.isFinite(n) ? n : null;
     }
   } catch {
-    // metafield malformato -> trattato come non configurato
+    // malformed metafield: treated as not configured
     return null;
   }
   return null;
@@ -43,10 +40,9 @@ function parseThreshold(rawValue: string | null | undefined): number | null {
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin } = await authenticate.admin(request);
 
-  // first: 50 senza paginazione: un merchant ha pochissime payment
-  // customization. Namespace $app: inline nel #graphql (come nella
-  // route di edit): risolto perché siamo autenticati come app. Costo
-  // query verificato ~3 punti su 20.000 -> irrilevante.
+  // No pagination: a store has a handful of payment customizations at
+  // most. The $app: namespace resolves because we query as the app.
+  // Measured query cost ~3 points out of 20,000.
   const response = await admin.graphql(
     `#graphql
       query listPaymentCustomizations {
@@ -67,9 +63,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const nodes = responseJson.data?.paymentCustomizations?.nodes ?? [];
 
   const customizations: CustomizationRow[] = nodes.map((node: any) => ({
-    // GID -> parte numerica: stesso stripping del redirect di create
-    // (newGid.split("/").pop()), così il link combacia col contratto
-    // del loader di edit, che ricompone il GID da un id numerico.
+    // Strip the GID to its numeric part, matching the create redirect,
+    // so links match what the edit loader expects.
     id: String(node.id).split("/").pop() ?? "",
     title: node.title ?? "",
     enabled: Boolean(node.enabled),

@@ -17,25 +17,24 @@ import {
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 
-// Handle stabile della Function (da shopify.extension.toml). Alla tua
-// api_version l'input accetta SOLO functionHandle, non functionId.
+// Stable Function handle from shopify.extension.toml. On this API
+// version the input accepts functionHandle only, never functionId.
 const FUNCTION_HANDLE = "payment-customization";
 
-// Metafield di configurazione: stessi namespace/key che legge la Function.
+// Same namespace/key the Function reads at checkout.
 const METAFIELD_NAMESPACE = "$app:payment-customization";
 const METAFIELD_KEY = "function-configuration";
 
 export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   const { id } = params;
 
-  // Ramo CREATE: Shopify apre .../new. Nessuna customization ancora ->
-  // form vuoto con default. (Nessuna authenticate necessaria qui: non
-  // tocchiamo l'Admin API, ma la lasciamo comunque per coerenza sotto.)
+  // CREATE branch: Shopify opens .../new, nothing exists yet, so we
+  // return an empty form without hitting the Admin API.
   if (id === "new") {
     return { title: "", threshold: "" };
   }
 
-  // Ramo EDIT: `id` e' la parte numerica del GID PaymentCustomization.
+  // EDIT branch: `id` is the numeric part of the PaymentCustomization GID.
   const { admin } = await authenticate.admin(request);
 
   const response = await admin.graphql(
@@ -59,24 +58,24 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   const responseJson = await response.json();
   const customization = responseJson.data?.paymentCustomization;
 
-  // id inesistente/errato -> ripieghiamo sul form vuoto invece di crashare.
+  // Unknown id: fall back to an empty form rather than throwing.
   if (!customization) {
     return { title: "", threshold: "" };
   }
 
-  // `value` = stringa json grezza. JSON.parse in try/catch: stessa
-  // difesa in profondita' della Function, non ci fidiamo del contenuto.
+  // Same defensive parse as the Function: metafield contents are
+  // merchant-editable and not trusted.
   let threshold = "";
   const rawValue = customization.metafield?.value;
   if (rawValue) {
     try {
       const parsed = JSON.parse(rawValue);
-      // Guardia esplicita: threshold 0 e' legittima, non scartarla.
+      // A threshold of 0 is legitimate: do not discard it.
       if (parsed?.threshold !== undefined && parsed?.threshold !== null) {
         threshold = String(parsed.threshold);
       }
     } catch {
-      // metafield malformato -> form vuoto, il merchant reimposta.
+      // Malformed metafield: empty form, the merchant re-enters the value.
       threshold = "";
     }
   }
@@ -91,32 +90,29 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   const { id, functionId } = params;
   const { admin } = await authenticate.admin(request);
 
-  // Leggiamo i due campi del form.
   const formData = await request.formData();
   const title = String(formData.get("title") ?? "").trim();
   const thresholdRaw = String(formData.get("threshold") ?? "").trim();
 
-  // --- Validazione lato server (non ci fidiamo del client) ---
+  // --- Server-side validation: client input is not trusted ---
   const errors: { title?: string; threshold?: string } = {};
 
   if (!title) {
     errors.title = "Title is required.";
   }
 
-  // threshold: numero finito >= 0. Lo 0 e' legittimo (nasconde COD
-  // sopra 0), quindi NON uso !threshold come guardia.
+  // Finite number >= 0. Not a falsy check: 0 means "hide COD on every
+  // order above zero".
   const threshold = Number(thresholdRaw);
   if (thresholdRaw === "" || Number.isNaN(threshold) || threshold < 0) {
     errors.threshold = "Enter a valid threshold (a number of 0 or more).";
   }
 
   if (Object.keys(errors).length > 0) {
-    // 422 = Unprocessable Entity: il form c'e' ma i dati non vanno.
     return Response.json({ errors }, { status: 422 });
   }
 
-  // Il metafield di config: stessa forma che legge la Function.
-  // value e' una STRINGA json (type "json"): JSON.stringify.
+  // Metafield type is "json", so the value must be a stringified object.
   const metafields = [
     {
       namespace: "$app:payment-customization",
@@ -126,7 +122,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     },
   ];
 
-  // --- CREATE: siamo su .../new ---
+  // --- CREATE: we are on .../new ---
   if (id === "new") {
     const response = await admin.graphql(
       `#graphql
@@ -156,19 +152,18 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     const responseJson = await response.json();
     const result = responseJson.data?.paymentCustomizationCreate;
 
-    // userErrors = errori di dominio Shopify (es. handle errato).
     if (result?.userErrors?.length) {
       return Response.json({ errors: result.userErrors }, { status: 422 });
     }
 
-    // Dopo la create passiamo alla pagina di EDIT della customization
-    // appena creata: il form si "pulisce" e la Save Bar si resetta.
+    // Redirect to the edit page of the newly created customization so the
+    // form and the save bar reset to a clean state.
     const newGid = result?.paymentCustomization?.id ?? "";
     const newId = newGid.split("/").pop();
     return redirect(`/app/payment-customization/${functionId}/${newId}`);
   }
 
-  // --- UPDATE: id e' un GID reale ---
+  // --- UPDATE: id is a real GID ---
   const response = await admin.graphql(
     `#graphql
       mutation updatePaymentCustomization($id: ID!, $input: PaymentCustomizationInput!) {
@@ -185,8 +180,8 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     {
       variables: {
         id: `gid://shopify/PaymentCustomization/${id}`,
-        // In update NON si passa functionHandle: la function non e'
-        // modificabile dopo la creazione. Solo title/enabled/metafields.
+        // No functionHandle on update: a customization's Function cannot be
+        // changed after creation. Only title/enabled/metafields.
         input: {
           title,
           enabled: true,
@@ -203,7 +198,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     return Response.json({ errors: result.userErrors }, { status: 422 });
   }
 
-  // Update riuscito: niente redirect, torniamo un flag di successo.
+  // Update succeeded: no redirect, just a success flag.
   return Response.json({ ok: true });
 };
 
@@ -217,12 +212,11 @@ export default function PaymentCustomization() {
   const saveBarId = "payment-customization-save-bar";
   const isNew = params.id === "new";
 
-  // Stato locale del form, inizializzato dai dati del loader.
   const [title, setTitle] = useState(loaderData.title);
   const [threshold, setThreshold] = useState(loaderData.threshold);
 
-  // Tipizzo actionData in modo esplicito: l'action puo' tornare errori
-  // di validazione (oggetto), userErrors Shopify (array) o { ok: true }.
+  // The action returns one of three shapes: field errors (object),
+  // Shopify userErrors (array), or { ok: true }.
   const actionData = useActionData() as
     | {
         errors?:
@@ -242,18 +236,16 @@ export default function PaymentCustomization() {
   const isSaving =
     navigation.state === "submitting" || navigation.state === "loading";
 
-  // "Sporco" = i valori differiscono da quelli salvati (dal loader).
   const isDirty =
     title !== loaderData.title || threshold !== loaderData.threshold;
 
-  // Dopo un salvataggio i loader rivalidano: riallineo lo stato locale
-  // ai valori canonici del server (gestisce create->redirect e update).
+  // Loaders revalidate after a save: realign local state with the
+  // server's canonical values (covers create-redirect and update).
   useEffect(() => {
     setTitle(loaderData.title);
     setThreshold(loaderData.threshold);
   }, [loaderData]);
 
-  // Mostra/nascondi la Save Bar in base allo stato "sporco".
   useEffect(() => {
     if (isDirty) {
       shopify.saveBar.show(saveBarId);
@@ -262,7 +254,6 @@ export default function PaymentCustomization() {
     }
   }, [isDirty, shopify]);
 
-  // Toast di conferma sull'update riuscito.
   useEffect(() => {
     if (actionData?.ok) {
       shopify.toast.show("Configuration saved");
