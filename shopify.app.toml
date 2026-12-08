@@ -1,7 +1,7 @@
 # Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
 
 client_id = "601a953a4e5f3a0dcc1cab9248350042"
-name = "Hide COD by Cart Total"
+name = "Manca: Hide COD by Cart Total"
 handle = "hide-cod-by-cart-total"
 application_url = "https://hide-cod-by-cart-total.onrender.com"
 embedded = true
