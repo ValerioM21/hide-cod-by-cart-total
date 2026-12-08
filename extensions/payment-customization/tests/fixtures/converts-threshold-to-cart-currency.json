@@ -1,0 +1,36 @@
+{
+  "payload": {
+    "export": "cart-payment-methods-transform-run",
+    "target": "cart.payment-methods.transform.run",
+    "input": {
+      "cart": {
+        "cost": {
+          "totalAmount": {
+            "amount": "130.0"
+          }
+        }
+      },
+      "presentmentCurrencyRate": "0.00254",
+      "paymentMethods": [
+        {
+          "id": "gid://shopify/PaymentCustomizationPaymentMethod/0",
+          "name": "Utánvét"
+        }
+      ],
+      "paymentCustomization": {
+        "metafield": {
+          "value": "{\"threshold\": 50000}"
+        }
+      }
+    },
+    "output": {
+      "operations": [
+        {
+          "paymentMethodHide": {
+            "paymentMethodId": "gid://shopify/PaymentCustomizationPaymentMethod/0"
+          }
+        }
+      ]
+    }
+  }
+}

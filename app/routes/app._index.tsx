@@ -71,11 +71,29 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     threshold: parseThreshold(node.metafield?.value),
   }));
 
-  return { customizations };
+  // Store currency for the threshold label. Separate query so that a
+  // failure here can only blank the label, never break the list.
+  let currencyCode = "";
+  try {
+    const shopResponse = await admin.graphql(
+      `#graphql
+        query getShopCurrency {
+          shop {
+            currencyCode
+          }
+        }`,
+    );
+    const shopJson = await shopResponse.json();
+    currencyCode = shopJson.data?.shop?.currencyCode ?? "";
+  } catch {
+    currencyCode = "";
+  }
+
+  return { customizations, currencyCode };
 };
 
 export default function Index() {
-  const { customizations } = useLoaderData<typeof loader>();
+  const { customizations, currencyCode } = useLoaderData<typeof loader>();
   const isEmpty = customizations.length === 0;
 
   return (
@@ -109,7 +127,7 @@ export default function Index() {
                 {c.enabled ? "Enabled" : "Disabled"}
                 {" · "}
                 {c.threshold != null
-                  ? `Hides COD above ${c.threshold} USD`
+                  ? `Hides COD above ${c.threshold.toLocaleString("en-US")} ${currencyCode}`.trim()
                   : "Not configured"}
               </s-paragraph>
               <Link to={`${BASE_PATH}/${c.id}`}>Edit</Link>
