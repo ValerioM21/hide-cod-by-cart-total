@@ -3,7 +3,7 @@ export const meta = () => [
   { name: "robots", content: "noindex" },
 ];
 
-const UPDATED = "July 29, 2026";
+const UPDATED = "December 9, 2026";
 
 const styles = {
   main: {
@@ -84,7 +84,8 @@ export default function Privacy() {
       <p>
         The App sets no advertising, analytics, or tracking cookies. Only the
         cookies strictly necessary for Shopify's authentication flow may be set
-        while a merchant is signing in.
+        while a merchant is signing in. For the App's page on the Shopify App
+        Store, see "Shopify App Store page statistics" below.
       </p>
 
       <h2 style={styles.h2}>What the App does not collect</h2>
@@ -124,10 +125,32 @@ export default function Privacy() {
       <h2 style={styles.h2}>Sharing with third parties</h2>
       <p>
         The App does not sell, rent, or share data with third parties for
-        advertising or any other purpose. The only processors involved are
-        Shopify, which provides the platform and issues the access tokens, and
-        Render, which provides hosting and the database. The App uses no
-        analytics, tracking, or advertising services.
+        advertising or any other purpose. The processors involved are Shopify,
+        which provides the platform and issues the access tokens; Render, which
+        provides hosting and the database; and Google, only for the statistics
+        of the App's Shopify App Store page described in the next section. The
+        App itself uses no analytics, tracking, or advertising services.
+      </p>
+
+      <h2 style={styles.h2}>Shopify App Store page statistics</h2>
+      <p>
+        To understand how merchants find the App, we use Google Analytics 4 on
+        the App's page in the Shopify App Store. When you visit that page,
+        Shopify sends to our Google Analytics account the pages you view, your
+        clicks on the buttons to add or open the App, the Shopify App Store page
+        you came from (home page, category or search, with the search term), the
+        position where the App appeared and the language of the Shopify App
+        Store. When you complete the installation, Shopify also sends us the
+        name, web address and Shopify ID of your shop. We do not receive any
+        data about your customers.
+      </p>
+      <p>
+        Legal basis: our legitimate interest in understanding how the App is
+        found (Article 6(1)(f) GDPR). Google processes this data on our behalf;
+        for transfers to the United States, Google participates in the EU-U.S.
+        Data Privacy Framework. Event-level data is kept in Google Analytics for
+        14 months. You can object by writing to the contact address below or by
+        blocking Google Analytics in your browser.
       </p>
 
       <h2 style={styles.h2}>Merchant rights</h2>
