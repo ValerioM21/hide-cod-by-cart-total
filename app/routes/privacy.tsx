@@ -121,15 +121,23 @@ export default function Privacy() {
         response to those requests; the App confirms receipt and has nothing to
         delete.
       </p>
+      <p>
+        Emails you send us are kept for up to 24 months after your last message.
+      </p>
 
       <h2 style={styles.h2}>Sharing with third parties</h2>
       <p>
         The App does not sell, rent, or share data with third parties for
         advertising or any other purpose. The processors involved are Shopify,
         which provides the platform and issues the access tokens; Render, which
-        provides hosting and the database; and Google, only for the statistics
-        of the App's Shopify App Store page described in the next section. The
-        App itself uses no analytics, tracking, or advertising services.
+        provides hosting and the database; only if you email us, OVHcloud (our
+        mailbox, MX Plan service, emails stored in France) and Microsoft (the
+        Outlook email software, which keeps a synced copy of the emails on
+        Microsoft's servers; for transfers to the United States, Microsoft
+        participates in the EU-U.S. Data Privacy Framework); and Google, only
+        for the statistics of the App's Shopify App Store page described in the
+        next section. The App itself uses no analytics, tracking, or advertising
+        services.
       </p>
 
       <h2 style={styles.h2}>Shopify App Store page statistics</h2>
@@ -170,7 +178,7 @@ export default function Privacy() {
       <p>
         Valerio Manca — Sassari, Italy
         <br />
-        <a href="mailto:mancavalerio1@gmail.com">mancavalerio1@gmail.com</a>
+        <a href="mailto:info@ecomera.it">info@ecomera.it</a>
       </p>
     </main>
   );
