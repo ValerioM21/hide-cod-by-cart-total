@@ -1,5 +1,6 @@
 import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
+import db from "../db.server";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   // authenticate.webhook verifies the HMAC and throws a 401 on failure.
@@ -22,8 +23,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
     case "SHOP_REDACT":
       // Sent 48h after uninstall. The only per-shop data is the Prisma
-      // session, already removed by the app/uninstalled webhook. Any
-      // additional cleanup would go here.
+      // session, normally already removed by the app/uninstalled webhook;
+      // deleting again here covers a missed or failed uninstall delivery.
+      await db.session.deleteMany({ where: { shop } });
       break;
 
     default:
