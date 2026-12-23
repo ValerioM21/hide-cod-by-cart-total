@@ -6,12 +6,13 @@ import type {
 } from "react-router";
 import { authenticate } from "../shopify.server";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   useActionData,
   useLoaderData,
   useNavigation,
   useParams,
+  useSearchParams,
   useSubmit,
 } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
@@ -220,10 +221,11 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     }
 
     // Redirect to the edit page of the newly created customization so the
-    // form and the save bar reset to a clean state.
+    // form and the save bar reset to a clean state. `saved=1` tells the
+    // page to confirm the save (toast + review request) once.
     const newGid = result?.paymentCustomization?.id ?? "";
     const newId = newGid.split("/").pop();
-    return redirect(`/app/payment-customization/${functionId}/${newId}`);
+    return redirect(`/app/payment-customization/${functionId}/${newId}?saved=1`);
   }
 
   // --- UPDATE: id is a real GID ---
@@ -271,6 +273,7 @@ export default function PaymentCustomization() {
   const submit = useSubmit();
   const shopify = useAppBridge();
   const params = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const saveBarId = "payment-customization-save-bar";
   const isNew = params.id === "new";
@@ -327,11 +330,51 @@ export default function PaymentCustomization() {
     }
   }, [isDirty, shopify]);
 
+  // Shopify's native review modal (App Bridge Reviews API). Asked only
+  // after a successful save, i.e. at the end of a completed task, never
+  // on page load or from a button. Shopify decides whether it actually
+  // shows (cooldowns, recently installed stores, already reviewed...),
+  // so a declined request is normal and is only logged.
+  const reviewRequested = useRef(false);
+  const requestReview = useCallback(() => {
+    if (reviewRequested.current || !shopify.reviews?.request) {
+      return;
+    }
+    reviewRequested.current = true;
+    // Let the "Configuration saved" toast appear first.
+    window.setTimeout(async () => {
+      try {
+        const result = await shopify.reviews.request();
+        if (!result.success) {
+          console.info(`[reviews] modal not shown: ${result.code}`);
+        }
+      } catch (error) {
+        console.warn("[reviews] request failed", error);
+      }
+    }, 1500);
+  }, [shopify]);
+
+  // Update succeeded. Depends on actionData itself, not actionData?.ok,
+  // so the toast also shows on the second and later saves.
   useEffect(() => {
     if (actionData?.ok) {
       shopify.toast.show("Configuration saved");
+      requestReview();
     }
-  }, [actionData?.ok, shopify]);
+  }, [actionData, shopify, requestReview]);
+
+  // Create succeeded: the action redirected here with ?saved=1. Confirm
+  // once, then drop only that parameter (the embedded app keeps others).
+  useEffect(() => {
+    if (searchParams.get("saved") !== "1") {
+      return;
+    }
+    shopify.toast.show("Configuration saved");
+    requestReview();
+    const next = new URLSearchParams(searchParams);
+    next.delete("saved");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, shopify, requestReview]);
 
   const handleSave = () => {
     submit({ title, threshold, paymentMethodNames }, { method: "POST" });
