@@ -1,0 +1,317 @@
+// Reading, validating and summarising a rule's configuration in the
+// admin. It mirrors the JSON the Function reads from the metafield
+// (extensions/payment-customization/src/cart_payment_methods_transform_run.ts):
+//   { threshold?, minimumTotal?, paymentMethodNames?, countryMode?, countryCodes? }
+// Every field is optional. Configurations saved before minimumTotal and
+// the country rule existed ({ threshold } or { threshold,
+// paymentMethodNames }) are read, saved and run exactly as before.
+
+export type CountryMode = "all" | "hide" | "only";
+
+export type RuleConfig = {
+  threshold: number | null; // maximum cart total
+  minimumTotal: number | null;
+  countryMode: CountryMode; // "all" = no country rule
+  countryCodes: string[];
+  paymentMethodNames: string[];
+};
+
+// Values as the form sends and shows them: always strings.
+export type RuleForm = {
+  threshold: string;
+  minimumTotal: string;
+  countryMode: string;
+  countryCodes: string;
+  paymentMethodNames: string;
+};
+
+export type RuleFormErrors = {
+  threshold?: string;
+  minimumTotal?: string;
+  countryMode?: string;
+  countryCodes?: string;
+  paymentMethodNames?: string;
+  rules?: string;
+};
+
+export const MAX_NAMES = 20;
+export const MAX_NAME_LENGTH = 100;
+export const MAX_COUNTRY_CODES = 250;
+
+const COUNTRY_CODE = /^[A-Z]{2}$/;
+
+// Every value of the CountryCode enum in the Function schema
+// (extensions/payment-customization/schema.graphql, API 2026-04), i.e.
+// the codes Shopify can send as the delivery country. A code outside
+// this list can never match, and with "only these countries" it would
+// hide COD everywhere, so the form rejects it.
+const SHOPIFY_COUNTRY_CODES = new Set(
+  [
+    "AC AD AE AF AG AI AL AM AN AO AR AT AU AW AX AZ BA BB BD BE",
+    "BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD",
+    "CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM",
+    "DO DZ EC EE EG EH ER ES ET FI FJ FK FO FR GA GB GD GE GF GG",
+    "GH GI GL GM GN GP GQ GR GS GT GW GY HK HM HN HR HT HU ID IE",
+    "IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR",
+    "KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG",
+    "MK ML MM MN MO MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG",
+    "NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PS PT PY",
+    "QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO",
+    "SR SS ST SV SX SY SZ TA TC TD TF TG TH TJ TK TL TM TN TO TR",
+    "TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VN VU WF WS XK YE",
+    "YT ZA ZM ZW ZZ",
+  ]
+    .join(" ")
+    .split(" "),
+);
+
+export const EMPTY_RULE_FORM: RuleForm = {
+  threshold: "",
+  minimumTotal: "",
+  countryMode: "all",
+  countryCodes: "",
+  paymentMethodNames: "",
+};
+
+// Same rule as the Function: only a finite number counts. 0 is valid.
+function readAmount(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function readCountryCodes(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const codes: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") {
+      continue;
+    }
+    const code = item.trim().toUpperCase();
+    if (COUNTRY_CODE.test(code) && !codes.includes(code)) {
+      codes.push(code);
+    }
+  }
+  return codes;
+}
+
+// Returns null when the metafield is missing or is not a JSON object.
+// Metafield contents are not trusted: anything invalid is dropped the
+// same way the Function drops it.
+export function parseRuleConfig(
+  rawValue: string | null | undefined,
+): RuleConfig | null {
+  if (!rawValue) {
+    return null;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawValue);
+  } catch {
+    return null;
+  }
+
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const countryCodes = readCountryCodes(record.countryCodes);
+  const countryMode: CountryMode =
+    (record.countryMode === "hide" || record.countryMode === "only") &&
+    countryCodes.length > 0
+      ? record.countryMode
+      : "all";
+
+  return {
+    threshold: readAmount(record.threshold),
+    minimumTotal: readAmount(record.minimumTotal),
+    countryMode,
+    countryCodes: countryMode === "all" ? [] : countryCodes,
+    paymentMethodNames: Array.isArray(record.paymentMethodNames)
+      ? record.paymentMethodNames.filter(
+          (name): name is string => typeof name === "string",
+        )
+      : [],
+  };
+}
+
+// True when at least one rule can hide COD.
+export function hasRule(config: RuleConfig): boolean {
+  return (
+    config.threshold !== null ||
+    config.minimumTotal !== null ||
+    config.countryMode !== "all"
+  );
+}
+
+export function ruleConfigToForm(config: RuleConfig | null): RuleForm {
+  if (config === null) {
+    return { ...EMPTY_RULE_FORM };
+  }
+  return {
+    threshold: config.threshold === null ? "" : String(config.threshold),
+    minimumTotal:
+      config.minimumTotal === null ? "" : String(config.minimumTotal),
+    countryMode: config.countryMode,
+    countryCodes: config.countryCodes.join(", "),
+    paymentMethodNames: config.paymentMethodNames.join(", "),
+  };
+}
+
+// "Utánvét, Pay the courier" -> ["Utánvét", "Pay the courier"].
+// Commas or new lines separate names; duplicates and blanks are dropped.
+export function splitNames(value: string): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const part of value.split(/[,\n]/)) {
+    const name = part.trim();
+    const key = name.toLowerCase();
+    if (name && !seen.has(key)) {
+      seen.add(key);
+      names.push(name);
+    }
+  }
+  return names;
+}
+
+// "hu, ro;SK" -> ["HU", "RO", "SK"]. Commas, semicolons, spaces or new
+// lines separate codes; duplicates are dropped.
+export function splitCountryCodes(value: string): string[] {
+  const codes: string[] = [];
+  for (const part of value.split(/[\s,;]+/)) {
+    const code = part.trim().toUpperCase();
+    if (code && !codes.includes(code)) {
+      codes.push(code);
+    }
+  }
+  return codes;
+}
+
+// Empty -> no rule. Otherwise a finite number of 0 or more.
+function parseAmountField(raw: string): number | null | "invalid" {
+  const value = raw.trim();
+  if (value === "") {
+    return null;
+  }
+  const amount = Number(value);
+  return Number.isFinite(amount) && amount >= 0 ? amount : "invalid";
+}
+
+// Server-side validation of the form. On success returns the exact JSON
+// object to store in the metafield. Key order keeps a re-saved old rule
+// byte-identical: { threshold, paymentMethodNames }.
+export function validateRuleForm(
+  form: RuleForm,
+):
+  | { ok: true; config: Record<string, unknown> }
+  | { ok: false; errors: RuleFormErrors } {
+  const errors: RuleFormErrors = {};
+
+  const threshold = parseAmountField(form.threshold);
+  if (threshold === "invalid") {
+    errors.threshold =
+      "Enter an amount of 0 or more, or leave it empty for no maximum.";
+  }
+
+  const minimumTotal = parseAmountField(form.minimumTotal);
+  if (minimumTotal === "invalid") {
+    errors.minimumTotal =
+      "Enter an amount of 0 or more, or leave it empty for no minimum.";
+  }
+
+  if (
+    typeof threshold === "number" &&
+    typeof minimumTotal === "number" &&
+    minimumTotal >= threshold
+  ) {
+    errors.minimumTotal = "The minimum must be lower than the maximum.";
+  }
+
+  const countryMode = form.countryMode || "all";
+  if (countryMode !== "all" && countryMode !== "hide" && countryMode !== "only") {
+    errors.countryMode = "Choose one of the options.";
+  }
+
+  // The codes only matter when a country rule is chosen. With "All
+  // countries" they are ignored and not saved.
+  let countryCodes: string[] = [];
+  if (countryMode === "hide" || countryMode === "only") {
+    countryCodes = splitCountryCodes(form.countryCodes);
+    const invalid = countryCodes.filter(
+      (code) => !SHOPIFY_COUNTRY_CODES.has(code),
+    );
+    if (countryCodes.length === 0) {
+      errors.countryCodes = "Enter at least one country code, e.g. HU.";
+    } else if (invalid.includes("UK")) {
+      errors.countryCodes = "Use GB for the United Kingdom.";
+    } else if (invalid.length > 0) {
+      errors.countryCodes = `Not a valid country code: ${invalid.join(", ")}. Use two-letter ISO codes such as HU, RO, IT.`;
+    } else if (countryCodes.length > MAX_COUNTRY_CODES) {
+      errors.countryCodes = `Enter at most ${MAX_COUNTRY_CODES} country codes.`;
+    }
+  }
+
+  const paymentMethodNames = splitNames(form.paymentMethodNames);
+  if (paymentMethodNames.length > MAX_NAMES) {
+    errors.paymentMethodNames = `Enter at most ${MAX_NAMES} names.`;
+  } else if (paymentMethodNames.some((name) => name.length > MAX_NAME_LENGTH)) {
+    errors.paymentMethodNames = `Each name can be at most ${MAX_NAME_LENGTH} characters.`;
+  }
+
+  if (
+    threshold === null &&
+    minimumTotal === null &&
+    countryMode === "all"
+  ) {
+    errors.rules =
+      "Set at least one rule: a maximum, a minimum or a delivery country rule.";
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return { ok: false, errors };
+  }
+
+  const config: Record<string, unknown> = {};
+  if (typeof threshold === "number") {
+    config.threshold = threshold;
+  }
+  if (typeof minimumTotal === "number") {
+    config.minimumTotal = minimumTotal;
+  }
+  config.paymentMethodNames = paymentMethodNames;
+  if (countryMode === "hide" || countryMode === "only") {
+    config.countryMode = countryMode;
+    config.countryCodes = countryCodes;
+  }
+  return { ok: true, config };
+}
+
+function formatAmount(amount: number, currencyCode: string): string {
+  return `${amount.toLocaleString("en-US")} ${currencyCode}`.trim();
+}
+
+// One line for the home list, e.g.
+// "Hides COD above 50,000 HUF · below 5,000 HUF · outside HU".
+export function summarizeRule(
+  config: RuleConfig | null,
+  currencyCode: string,
+): string {
+  if (config === null || !hasRule(config)) {
+    return "Not configured";
+  }
+  const parts: string[] = [];
+  if (config.threshold !== null) {
+    parts.push(`above ${formatAmount(config.threshold, currencyCode)}`);
+  }
+  if (config.minimumTotal !== null) {
+    parts.push(`below ${formatAmount(config.minimumTotal, currencyCode)}`);
+  }
+  if (config.countryMode === "hide") {
+    parts.push(`in ${config.countryCodes.join(", ")}`);
+  } else if (config.countryMode === "only") {
+    parts.push(`outside ${config.countryCodes.join(", ")}`);
+  }
+  return `Hides COD ${parts.join(" · ")}`;
+}

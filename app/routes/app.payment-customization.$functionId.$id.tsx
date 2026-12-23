@@ -17,6 +17,13 @@ import {
 } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
+import {
+  EMPTY_RULE_FORM,
+  parseRuleConfig,
+  ruleConfigToForm,
+  validateRuleForm,
+} from "../rule-config.server";
+import type { RuleFormErrors } from "../rule-config.server";
 
 // Stable Function handle from shopify.extension.toml. On this API
 // version the input accepts functionHandle only, never functionId.
@@ -25,26 +32,6 @@ const FUNCTION_HANDLE = "payment-customization";
 // Same namespace/key the Function reads at checkout.
 const METAFIELD_NAMESPACE = "$app:payment-customization";
 const METAFIELD_KEY = "function-configuration";
-
-// Limits for the optional extra payment method names.
-const MAX_NAMES = 20;
-const MAX_NAME_LENGTH = 100;
-
-// "Utánvét, Pay the courier" -> ["Utánvét", "Pay the courier"].
-// Commas or new lines separate names; duplicates and blanks are dropped.
-function splitNames(value: string): string[] {
-  const seen = new Set<string>();
-  const names: string[] = [];
-  for (const part of value.split(/[,\n]/)) {
-    const name = part.trim();
-    const key = name.toLowerCase();
-    if (name && !seen.has(key)) {
-      seen.add(key);
-      names.push(name);
-    }
-  }
-  return names;
-}
 
 // The threshold is entered in the store currency: read it so the form
 // shows HUF, EUR, etc. instead of a hard-coded USD.
@@ -76,7 +63,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   // CREATE branch: Shopify opens .../new, nothing exists yet, so we
   // return an empty form.
   if (id === "new") {
-    return { title: "", threshold: "", paymentMethodNames: "", currencyCode };
+    return { title: "", ...EMPTY_RULE_FORM, currencyCode };
   }
 
   // EDIT branch: `id` is the numeric part of the PaymentCustomization GID.
@@ -103,36 +90,17 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 
   // Unknown id: fall back to an empty form rather than throwing.
   if (!customization) {
-    return { title: "", threshold: "", paymentMethodNames: "", currencyCode };
+    return { title: "", ...EMPTY_RULE_FORM, currencyCode };
   }
 
-  // Same defensive parse as the Function: metafield contents are
-  // merchant-editable and not trusted.
-  let threshold = "";
-  let paymentMethodNames = "";
-  const rawValue = customization.metafield?.value;
-  if (rawValue) {
-    try {
-      const parsed = JSON.parse(rawValue);
-      // A threshold of 0 is legitimate: do not discard it.
-      if (parsed?.threshold !== undefined && parsed?.threshold !== null) {
-        threshold = String(parsed.threshold);
-      }
-      if (Array.isArray(parsed?.paymentMethodNames)) {
-        paymentMethodNames = parsed.paymentMethodNames
-          .filter((name: unknown) => typeof name === "string")
-          .join(", ");
-      }
-    } catch {
-      // Malformed metafield: empty form, the merchant re-enters the value.
-      threshold = "";
-    }
-  }
+  // Same defensive parse as the Function: metafield contents are not
+  // trusted. Missing or malformed -> empty form, the merchant re-enters
+  // the values. A threshold of 0 is legitimate and is kept.
+  const config = parseRuleConfig(customization.metafield?.value);
 
   return {
     title: customization.title ?? "",
-    threshold,
-    paymentMethodNames,
+    ...ruleConfigToForm(config),
     currencyCode,
   };
 };
@@ -142,37 +110,29 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   const { admin } = await authenticate.admin(request);
 
   const formData = await request.formData();
-  const title = String(formData.get("title") ?? "").trim();
-  const thresholdRaw = String(formData.get("threshold") ?? "").trim();
-  const paymentMethodNames = splitNames(
-    String(formData.get("paymentMethodNames") ?? ""),
-  );
+  const field = (name: string) => String(formData.get(name) ?? "");
+  const title = field("title").trim();
 
   // --- Server-side validation: client input is not trusted ---
-  const errors: {
-    title?: string;
-    threshold?: string;
-    paymentMethodNames?: string;
-  } = {};
+  // Maximum, minimum and country rule are each optional, but at least
+  // one is required. 0 is a valid amount, never "empty".
+  const validation = validateRuleForm({
+    threshold: field("threshold"),
+    minimumTotal: field("minimumTotal"),
+    countryMode: field("countryMode"),
+    countryCodes: field("countryCodes"),
+    paymentMethodNames: field("paymentMethodNames"),
+  });
+
+  const errors: RuleFormErrors & { title?: string } = validation.ok
+    ? {}
+    : { ...validation.errors };
 
   if (!title) {
     errors.title = "Title is required.";
   }
 
-  // Finite number >= 0. Not a falsy check: 0 means "hide COD on every
-  // order above zero".
-  const threshold = Number(thresholdRaw);
-  if (thresholdRaw === "" || Number.isNaN(threshold) || threshold < 0) {
-    errors.threshold = "Enter a valid threshold (a number of 0 or more).";
-  }
-
-  if (paymentMethodNames.length > MAX_NAMES) {
-    errors.paymentMethodNames = `Enter at most ${MAX_NAMES} names.`;
-  } else if (paymentMethodNames.some((name) => name.length > MAX_NAME_LENGTH)) {
-    errors.paymentMethodNames = `Each name can be at most ${MAX_NAME_LENGTH} characters.`;
-  }
-
-  if (Object.keys(errors).length > 0) {
+  if (!validation.ok || Object.keys(errors).length > 0) {
     return Response.json({ errors }, { status: 422 });
   }
 
@@ -182,7 +142,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
       namespace: "$app:payment-customization",
       key: "function-configuration",
       type: "json",
-      value: JSON.stringify({ threshold, paymentMethodNames }),
+      value: JSON.stringify(validation.config),
     },
   ];
 
@@ -280,6 +240,9 @@ export default function PaymentCustomization() {
 
   const [title, setTitle] = useState(loaderData.title);
   const [threshold, setThreshold] = useState(loaderData.threshold);
+  const [minimumTotal, setMinimumTotal] = useState(loaderData.minimumTotal);
+  const [countryMode, setCountryMode] = useState(loaderData.countryMode);
+  const [countryCodes, setCountryCodes] = useState(loaderData.countryCodes);
   const [paymentMethodNames, setPaymentMethodNames] = useState(
     loaderData.paymentMethodNames,
   );
@@ -288,20 +251,13 @@ export default function PaymentCustomization() {
   // Shopify userErrors (array), or { ok: true }.
   const actionData = useActionData() as
     | {
-        errors?:
-          | { title?: string; threshold?: string; paymentMethodNames?: string }
-          | { message: string }[];
+        errors?: (RuleFormErrors & { title?: string }) | { message: string }[];
         ok?: boolean;
       }
     | undefined;
 
   const errors = actionData?.errors;
-  const titleError =
-    errors && !Array.isArray(errors) ? errors.title : undefined;
-  const thresholdError =
-    errors && !Array.isArray(errors) ? errors.threshold : undefined;
-  const paymentMethodNamesError =
-    errors && !Array.isArray(errors) ? errors.paymentMethodNames : undefined;
+  const fieldErrors = errors && !Array.isArray(errors) ? errors : {};
   const generalErrors = Array.isArray(errors) ? errors : [];
 
   const currencyLabel = loaderData.currencyCode || "store currency";
@@ -312,6 +268,9 @@ export default function PaymentCustomization() {
   const isDirty =
     title !== loaderData.title ||
     threshold !== loaderData.threshold ||
+    minimumTotal !== loaderData.minimumTotal ||
+    countryMode !== loaderData.countryMode ||
+    countryCodes !== loaderData.countryCodes ||
     paymentMethodNames !== loaderData.paymentMethodNames;
 
   // Loaders revalidate after a save: realign local state with the
@@ -319,6 +278,9 @@ export default function PaymentCustomization() {
   useEffect(() => {
     setTitle(loaderData.title);
     setThreshold(loaderData.threshold);
+    setMinimumTotal(loaderData.minimumTotal);
+    setCountryMode(loaderData.countryMode);
+    setCountryCodes(loaderData.countryCodes);
     setPaymentMethodNames(loaderData.paymentMethodNames);
   }, [loaderData]);
 
@@ -377,12 +339,25 @@ export default function PaymentCustomization() {
   }, [searchParams, setSearchParams, shopify, requestReview]);
 
   const handleSave = () => {
-    submit({ title, threshold, paymentMethodNames }, { method: "POST" });
+    submit(
+      {
+        title,
+        threshold,
+        minimumTotal,
+        countryMode,
+        countryCodes,
+        paymentMethodNames,
+      },
+      { method: "POST" },
+    );
   };
 
   const handleDiscard = () => {
     setTitle(loaderData.title);
     setThreshold(loaderData.threshold);
+    setMinimumTotal(loaderData.minimumTotal);
+    setCountryMode(loaderData.countryMode);
+    setCountryCodes(loaderData.countryCodes);
     setPaymentMethodNames(loaderData.paymentMethodNames);
     shopify.saveBar.hide(saveBarId);
   };
@@ -410,29 +385,67 @@ export default function PaymentCustomization() {
             </s-banner>
           )}
 
+          {fieldErrors.rules && (
+            <s-banner tone="critical" heading="Couldn't save">
+              <s-paragraph>{fieldErrors.rules}</s-paragraph>
+            </s-banner>
+          )}
+
           <s-text-field
             label="Title"
             details="Shown in Settings → Payments. Only you (the merchant) see it."
             value={title}
-            error={titleError}
+            error={fieldErrors.title}
             onInput={(event) => setTitle(event.currentTarget.value)}
           />
 
           <s-number-field
-            label={`Cart total threshold (${currencyLabel})`}
-            details="In your store currency. Above this amount, Cash on Delivery is hidden at checkout. Buyers paying in another currency are converted automatically."
+            label={`Maximum cart total (${currencyLabel})`}
+            details="Above this amount, Cash on Delivery is hidden at checkout. Leave empty for no maximum. Amounts are in your store currency: buyers paying in another currency are converted automatically."
             value={threshold}
             min={0}
             inputMode="decimal"
-            error={thresholdError}
+            error={fieldErrors.threshold}
             onInput={(event) => setThreshold(event.currentTarget.value)}
           />
+
+          <s-number-field
+            label={`Minimum cart total (${currencyLabel})`}
+            details="Below this amount, Cash on Delivery is hidden at checkout. Leave empty for no minimum."
+            value={minimumTotal}
+            min={0}
+            inputMode="decimal"
+            error={fieldErrors.minimumTotal}
+            onInput={(event) => setMinimumTotal(event.currentTarget.value)}
+          />
+
+          <s-select
+            label="Delivery country"
+            details="Uses the delivery address entered at checkout. While the address is not known, this rule hides nothing."
+            value={countryMode}
+            error={fieldErrors.countryMode}
+            onChange={(event) => setCountryMode(event.currentTarget.value)}
+          >
+            <s-option value="all">All countries (no country rule)</s-option>
+            <s-option value="hide">Hide Cash on Delivery in these countries</s-option>
+            <s-option value="only">Offer Cash on Delivery only in these countries</s-option>
+          </s-select>
+
+          {countryMode !== "all" && (
+            <s-text-field
+              label="Country codes"
+              details="Two-letter codes separated by commas, e.g. HU, RO, SK. Use GB for the United Kingdom."
+              value={countryCodes}
+              error={fieldErrors.countryCodes}
+              onInput={(event) => setCountryCodes(event.currentTarget.value)}
+            />
+          )}
 
           <s-text-field
             label="Other Cash on Delivery names (optional)"
             details="Cash on Delivery is recognised automatically, including common translations such as Utánvét, Contrassegno and Nachnahme. If your method has a different name, enter it here. Separate names with commas."
             value={paymentMethodNames}
-            error={paymentMethodNamesError}
+            error={fieldErrors.paymentMethodNames}
             onInput={(event) => setPaymentMethodNames(event.currentTarget.value)}
           />
         </s-stack>
