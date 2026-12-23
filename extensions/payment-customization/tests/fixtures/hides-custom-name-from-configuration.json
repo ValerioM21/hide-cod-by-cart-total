@@ -8,7 +8,14 @@
           "totalAmount": {
             "amount": "200.0"
           }
-        }
+        },
+        "deliveryGroups": [
+          {
+            "deliveryAddress": {
+              "countryCode": "US"
+            }
+          }
+        ]
       },
       "presentmentCurrencyRate": "1.0",
       "paymentMethods": [

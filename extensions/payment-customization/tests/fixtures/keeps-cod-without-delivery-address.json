@@ -1,0 +1,39 @@
+{
+  "payload": {
+    "export": "cart-payment-methods-transform-run",
+    "target": "cart.payment-methods.transform.run",
+    "input": {
+      "cart": {
+        "cost": {
+          "totalAmount": {
+            "amount": "20000.0"
+          }
+        },
+        "deliveryGroups": [
+          {
+            "deliveryAddress": null
+          }
+        ]
+      },
+      "presentmentCurrencyRate": "1.0",
+      "paymentMethods": [
+        {
+          "id": "gid://shopify/PaymentCustomizationPaymentMethod/0",
+          "name": "Bankkártya"
+        },
+        {
+          "id": "gid://shopify/PaymentCustomizationPaymentMethod/1",
+          "name": "Utánvét"
+        }
+      ],
+      "paymentCustomization": {
+        "metafield": {
+          "value": "{\"threshold\": 50000, \"countryMode\": \"only\", \"countryCodes\": [\"HU\"]}"
+        }
+      }
+    },
+    "output": {
+      "operations": []
+    }
+  }
+}

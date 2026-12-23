@@ -86,17 +86,50 @@ function isCashOnDelivery(name: string, extraNames: string[]): boolean {
   );
 }
 
-// Shape of the JSON stored in the configuration metafield.
-// paymentMethodNames is optional: configurations saved before it
-// existed contain only { threshold } and keep working.
+// Shape of the JSON stored in the configuration metafield:
+//   { threshold?, minimumTotal?, paymentMethodNames?, countryMode?, countryCodes? }
+// Every field is optional, so configurations saved by older versions of
+// the app ({ threshold } or { threshold, paymentMethodNames }) keep
+// working exactly as before. A missing or invalid field switches its
+// own rule off: a broken rule never hides COD.
+type CountryMode = "hide" | "only";
+
 type Configuration = {
-  threshold: number;
+  maximum: number | null; // "threshold": hide COD above this total
+  minimum: number | null; // "minimumTotal": hide COD below this total
+  countryMode: CountryMode | null; // null = no country rule
+  countryCodes: string[]; // ISO 3166-1 alpha-2, upper case
   paymentMethodNames: string[];
 };
 
-// Returns null for any missing or invalid configuration. The caller
-// treats null as "do nothing": a misconfigured app must never break
-// a merchant's checkout.
+const COUNTRY_CODE = /^[A-Z]{2}$/;
+
+// A threshold of 0 is valid ("hide COD on every paid order"), so this
+// must not treat 0 as "not configured".
+function readAmount(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function readCountryCodes(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const codes: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") {
+      continue;
+    }
+    const code = item.trim().toUpperCase();
+    if (COUNTRY_CODE.test(code) && !codes.includes(code)) {
+      codes.push(code);
+    }
+  }
+  return codes;
+}
+
+// Returns null when no rule is usable. The caller treats null as
+// "do nothing": a misconfigured app must never break a merchant's
+// checkout.
 function readConfiguration(
   input: CartPaymentMethodsTransformRunInput
 ): Configuration | null {
@@ -120,10 +153,19 @@ function readConfiguration(
 
   const record = parsed as Record<string, unknown>;
 
-  if (
-    typeof record.threshold !== "number" ||
-    !Number.isFinite(record.threshold)
-  ) {
+  const maximum = readAmount(record.threshold);
+  const minimum = readAmount(record.minimumTotal);
+  const countryCodes = readCountryCodes(record.countryCodes);
+
+  // A country rule needs a mode AND at least one valid code: "only"
+  // with an empty list would otherwise hide COD in every country.
+  const countryMode: CountryMode | null =
+    (record.countryMode === "hide" || record.countryMode === "only") &&
+    countryCodes.length > 0
+      ? record.countryMode
+      : null;
+
+  if (maximum === null && minimum === null && countryMode === null) {
     return null;
   }
 
@@ -134,10 +176,10 @@ function readConfiguration(
       )
     : [];
 
-  return { threshold: record.threshold, paymentMethodNames };
+  return { maximum, minimum, countryMode, countryCodes, paymentMethodNames };
 }
 
-// The merchant enters the threshold in the store currency, but the cart
+// The merchant enters amounts in the store currency, but the cart
 // total arrives in the currency the buyer is paying in. Shopify gives
 // the rate between the two: cart currency = store currency * rate.
 // Anything unusable falls back to 1 (same currency), which is the
@@ -145,6 +187,65 @@ function readConfiguration(
 function readCurrencyRate(input: CartPaymentMethodsTransformRunInput): number {
   const rate = parseFloat(String(input.presentmentCurrencyRate));
   return Number.isFinite(rate) && rate > 0 ? rate : 1;
+}
+
+// Maximum and minimum. Boundaries are kept visible: COD is hidden only
+// strictly above the maximum and strictly below the minimum.
+function amountRuleHidesCod(
+  input: CartPaymentMethodsTransformRunInput,
+  configuration: Configuration
+): boolean {
+  if (configuration.maximum === null && configuration.minimum === null) {
+    return false;
+  }
+
+  const total = parseFloat(input.cart.cost.totalAmount.amount);
+
+  // Unreadable total: the amount rules cannot decide, so they hide
+  // nothing.
+  if (!Number.isFinite(total)) {
+    return false;
+  }
+
+  const rate = readCurrencyRate(input);
+
+  if (configuration.maximum !== null && total > configuration.maximum * rate) {
+    return true;
+  }
+
+  if (configuration.minimum !== null && total < configuration.minimum * rate) {
+    return true;
+  }
+
+  return false;
+}
+
+// "hide": COD is hidden if a delivery group ships to a listed country.
+// "only": COD is hidden if a delivery group ships outside the list.
+function countryRuleHidesCod(
+  input: CartPaymentMethodsTransformRunInput,
+  configuration: Configuration
+): boolean {
+  const mode = configuration.countryMode;
+
+  if (mode === null) {
+    return false;
+  }
+
+  const groups = input.cart.deliveryGroups ?? [];
+
+  return groups.some((group) => {
+    const country = group.deliveryAddress?.countryCode;
+
+    // No address yet (it can be missing, e.g. after a checkout reload):
+    // the country rule cannot decide for this group, so it hides nothing.
+    if (!country) {
+      return false;
+    }
+
+    const listed = configuration.countryCodes.includes(country);
+    return mode === "hide" ? listed : !listed;
+  });
 }
 
 export function cartPaymentMethodsTransformRun(
@@ -156,20 +257,12 @@ export function cartPaymentMethodsTransformRun(
     return NO_CHANGES;
   }
 
-  const total = parseFloat(input.cart.cost.totalAmount.amount);
+  // Rules combine with OR: COD is hidden as soon as one rule says so.
+  const hideCod =
+    amountRuleHidesCod(input, configuration) ||
+    countryRuleHidesCod(input, configuration);
 
-  // Unreadable total: leave checkout untouched rather than hiding COD.
-  if (!Number.isFinite(total)) {
-    return NO_CHANGES;
-  }
-
-  // A threshold of 0 is valid ("hide COD on every paid order"), so
-  // nothing here may treat 0 as "not configured".
-  const thresholdInCartCurrency =
-    configuration.threshold * readCurrencyRate(input);
-
-  // COD is hidden only strictly above the threshold.
-  if (total <= thresholdInCartCurrency) {
+  if (!hideCod) {
     return NO_CHANGES;
   }
 

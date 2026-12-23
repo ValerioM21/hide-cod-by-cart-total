@@ -5,6 +5,11 @@ query CartPaymentMethodsTransformRunInput {
         amount
       }
     }
+    deliveryGroups {
+      deliveryAddress {
+        countryCode
+      }
+    }
   }
   presentmentCurrencyRate
   paymentMethods {

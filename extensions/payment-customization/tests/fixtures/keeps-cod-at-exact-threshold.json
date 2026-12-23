@@ -8,7 +8,14 @@
           "totalAmount": {
             "amount": "50000.0"
           }
-        }
+        },
+        "deliveryGroups": [
+          {
+            "deliveryAddress": {
+              "countryCode": "HU"
+            }
+          }
+        ]
       },
       "presentmentCurrencyRate": "1.0",
       "paymentMethods": [
