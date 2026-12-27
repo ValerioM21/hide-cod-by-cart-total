@@ -6,7 +6,8 @@ import { useEffect, useState } from "react";
 import { Link, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { parseRuleConfig, summarizeRule } from "../rule-config.server";
+import { parseRuleConfig, parseZipRule, summarizeRule } from "../rule-config.server";
+import { plansUrl, readPlan, syncZipRules } from "../plan.server";
 
 // The :functionId route segment is pass-through: the edit loader never
 // looks it up. Links must use this literal handle, not the
@@ -41,10 +42,12 @@ type CustomizationRow = {
   // when the metafield is missing or malformed. Same parsing as the
   // edit loader and the Function.
   summary: string;
+  zipRuleOff: boolean; // saved, but the Pro plan is not active
 };
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { admin } = await authenticate.admin(request);
+  const { admin, session } = await authenticate.admin(request);
+  const planPromise = readPlan(admin);
 
   // No pagination: a store has a handful of payment customizations at
   // most. The $app: namespace resolves because we query as the app.
@@ -60,6 +63,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             metafield(namespace: "$app:payment-customization", key: "function-configuration") {
               value
               createdAt
+            }
+            zipRule: metafield(namespace: "$app:payment-customization", key: "zip-rule") {
+              value
             }
           }
         }
@@ -87,14 +93,32 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     currencyCode = "";
   }
 
-  const customizations: CustomizationRow[] = nodes.map((node: any) => ({
-    // Strip the GID to its numeric part, matching the create redirect,
-    // so links match what the edit loader expects.
-    id: String(node.id).split("/").pop() ?? "",
-    title: node.title ?? "",
-    enabled: Boolean(node.enabled),
-    summary: summarizeRule(parseRuleConfig(node.metafield?.value), currencyCode),
-  }));
+  // Merchants land here after choosing a plan: align the postal code rules
+  // now, without waiting for the webhook, which can take minutes.
+  const plan = await planPromise;
+  try {
+    await syncZipRules(admin, plan, nodes);
+  } catch (error) {
+    // The list must open anyway; the next visit tries again.
+    console.error("[plan] postal code rules not updated", error);
+  }
+
+  const customizations: CustomizationRow[] = nodes.map((node: any) => {
+    const zipRule = parseZipRule(node.zipRule?.value);
+    return {
+      // Strip the GID to its numeric part, matching the create redirect,
+      // so links match what the edit loader expects.
+      id: String(node.id).split("/").pop() ?? "",
+      title: node.title ?? "",
+      enabled: Boolean(node.enabled),
+      summary: summarizeRule(
+        parseRuleConfig(node.metafield?.value),
+        currencyCode,
+        zipRule,
+      ),
+      zipRuleOff: zipRule !== null && plan.status === "free",
+    };
+  });
 
   // Has a rule been in place long enough to have an opinion on the app?
   const reviewBefore = Date.now() - REVIEW_AFTER_DAYS * 24 * 60 * 60 * 1000;
@@ -103,7 +127,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   );
   const showAnnouncement = Date.now() < Date.parse(ANNOUNCEMENT_UNTIL);
 
-  return { customizations, canAskReview, showAnnouncement };
+  return {
+    customizations,
+    canAskReview,
+    showAnnouncement,
+    plan,
+    plansUrl: plansUrl(session.shop),
+  };
 };
 
 // Decided in the browser only (after hydration), so the server never
@@ -135,7 +165,7 @@ function useNotice(key: string): [boolean, () => void] {
 }
 
 export default function Index() {
-  const { customizations, canAskReview, showAnnouncement } =
+  const { customizations, canAskReview, showAnnouncement, plan, plansUrl } =
     useLoaderData<typeof loader>();
   const isEmpty = customizations.length === 0;
   const [reviewOpen, dismissReview] = useNotice(REVIEW_KEY);
@@ -217,10 +247,46 @@ export default function Index() {
                 {" · "}
                 {c.summary}
               </s-paragraph>
+              {c.zipRuleOff && (
+                <s-paragraph>
+                  The postal code rule is off because the Pro plan is not
+                  active. The list is saved and the other rules keep working.
+                </s-paragraph>
+              )}
               <Link to={`${BASE_PATH}/${c.id}`}>Edit</Link>
             </s-stack>
           </s-section>
         ))
+      )}
+
+      {plan.status === "free" && (
+        <s-section heading="Pro plan">
+          <s-stack direction="block" gap="base">
+            <s-paragraph>
+              Hide Cash on Delivery in the postal codes you choose, or offer it
+              only there. Whole areas with a prefix such as 1100*, long lists
+              from a CSV file. All the other rules are free and stay free.
+            </s-paragraph>
+            <s-button href={plansUrl} target="_top">
+              See plans
+            </s-button>
+          </s-stack>
+        </s-section>
+      )}
+
+      {plan.status === "pro" && (
+        <s-section heading="Pro plan">
+          <s-stack direction="block" gap="base">
+            <s-paragraph>
+              {plan.until === null
+                ? "Active. You can add a postal code rule to any customization."
+                : `Active until ${plan.until}. After that day the postal code rules switch off; the other rules keep working.`}
+            </s-paragraph>
+            <s-button href={plansUrl} target="_top">
+              Manage plan
+            </s-button>
+          </s-stack>
+        </s-section>
       )}
     </s-page>
   );

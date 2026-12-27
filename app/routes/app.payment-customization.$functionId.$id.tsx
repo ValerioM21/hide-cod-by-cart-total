@@ -6,7 +6,7 @@ import type {
 } from "react-router";
 import { authenticate } from "../shopify.server";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import {
   useActionData,
@@ -23,11 +23,15 @@ import {
   listCountryOptions,
   parseRuleConfig,
   parseRuleLabels,
+  parseZipRule,
   RULE_LABELS_KEY,
   ruleConfigToForm,
   validateRuleForm,
+  ZIP_RULE_KEY,
 } from "../rule-config.server";
 import type { PickedItem, RuleFormErrors } from "../rule-config.server";
+import { applyPlan, plansUrl, readPlan } from "../plan.server";
+import { describeInvalid, parseZipCodes, readZipCsv } from "../postal-codes";
 
 // Stable Function handle from shopify.extension.toml. On this API
 // version the input accepts functionHandle only, never functionId.
@@ -59,16 +63,48 @@ async function readShopCurrency(admin: {
   }
 }
 
+async function readSavedZipRule(
+  admin: {
+    graphql: (
+      query: string,
+      options: { variables: Record<string, unknown> },
+    ) => Promise<Response>;
+  },
+  id: string | undefined,
+) {
+  const response = await admin.graphql(
+    `#graphql
+      query getZipRule($id: ID!) {
+        paymentCustomization(id: $id) {
+          zipRule: metafield(namespace: "$app:payment-customization", key: "zip-rule") {
+            value
+          }
+        }
+      }`,
+    { variables: { id: `gid://shopify/PaymentCustomization/${id}` } },
+  );
+  const { data } = await response.json();
+  return parseZipRule(data?.paymentCustomization?.zipRule?.value);
+}
+
 export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   const { id } = params;
-  const { admin } = await authenticate.admin(request);
-  const currencyCode = await readShopCurrency(admin);
-  const countryOptions = listCountryOptions();
+  const { admin, session } = await authenticate.admin(request);
+  const [currencyCode, plan] = await Promise.all([
+    readShopCurrency(admin),
+    readPlan(admin),
+  ]);
+  const shared = {
+    currencyCode,
+    countryOptions: listCountryOptions(),
+    plan,
+    plansUrl: plansUrl(session.shop),
+  };
 
   // CREATE branch: Shopify opens .../new, nothing exists yet, so we
   // return an empty form.
   if (id === "new") {
-    return { title: "", ...EMPTY_RULE_FORM, currencyCode, countryOptions };
+    return { title: "", ...EMPTY_RULE_FORM, ...shared };
   }
 
   // EDIT branch: `id` is the numeric part of the PaymentCustomization GID.
@@ -82,6 +118,9 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
             value
           }
           labels: metafield(namespace: "$app:payment-customization", key: "rule-labels") {
+            value
+          }
+          zipRule: metafield(namespace: "$app:payment-customization", key: "zip-rule") {
             value
           }
         }
@@ -98,7 +137,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 
   // Unknown id: fall back to an empty form rather than throwing.
   if (!customization) {
-    return { title: "", ...EMPTY_RULE_FORM, currencyCode, countryOptions };
+    return { title: "", ...EMPTY_RULE_FORM, ...shared };
   }
 
   // Same defensive parse as the Function: metafield contents are not
@@ -108,9 +147,12 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 
   return {
     title: customization.title ?? "",
-    ...ruleConfigToForm(config, parseRuleLabels(customization.labels?.value)),
-    currencyCode,
-    countryOptions,
+    ...ruleConfigToForm(
+      config,
+      parseRuleLabels(customization.labels?.value),
+      parseZipRule(customization.zipRule?.value),
+    ),
+    ...shared,
   };
 };
 
@@ -123,8 +165,8 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   const title = field("title").trim();
 
   // --- Server-side validation: client input is not trusted ---
-  // Maximum, minimum, country and product rule are each optional, but at
-  // least one is required. 0 is a valid amount, never "empty".
+  // Maximum, minimum, country, product and postal code rule are each
+  // optional, but at least one is required. 0 is a valid amount, never "empty".
   const validation = validateRuleForm({
     threshold: field("threshold"),
     minimumTotal: field("minimumTotal"),
@@ -134,6 +176,8 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     products: field("products"),
     collections: field("collections"),
     productTags: field("productTags"),
+    zipMode: field("zipMode"),
+    zipCodes: field("zipCodes"),
     paymentMethodNames: field("paymentMethodNames"),
   });
 
@@ -164,6 +208,28 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
       key: RULE_LABELS_KEY,
       type: "json",
       value: JSON.stringify(validation.labels),
+    });
+  }
+
+  // Postal code rule (Pro): on or off according to the plan, checked here
+  // and not in the browser. Without Pro it is saved switched off, so a
+  // merchant whose plan ended can still save the free rules.
+  const savedZipRule = id === "new" ? null : await readSavedZipRule(admin, id);
+  if (validation.zipRule) {
+    const rule = { zipUntil: savedZipRule?.zipUntil, ...validation.zipRule };
+    metafields.push({
+      namespace: "$app:payment-customization",
+      key: ZIP_RULE_KEY,
+      type: "json",
+      value: JSON.stringify(applyPlan(rule, await readPlan(admin))),
+    });
+  } else if (savedZipRule) {
+    // Removed from the form: an empty object means "no rule".
+    metafields.push({
+      namespace: "$app:payment-customization",
+      key: ZIP_RULE_KEY,
+      type: "json",
+      value: "{}",
     });
   }
 
@@ -278,6 +344,9 @@ export default function PaymentCustomization() {
   const [products, setProducts] = useState(loaderData.products);
   const [collections, setCollections] = useState(loaderData.collections);
   const [productTags, setProductTags] = useState(loaderData.productTags);
+  const [zipMode, setZipMode] = useState(loaderData.zipMode);
+  const [zipCodes, setZipCodes] = useState(loaderData.zipCodes);
+  const [csvMessage, setCsvMessage] = useState("");
   const [paymentMethodNames, setPaymentMethodNames] = useState(
     loaderData.paymentMethodNames,
   );
@@ -383,6 +452,39 @@ export default function PaymentCustomization() {
     }
   };
 
+  const { plan } = loaderData;
+  const hasSavedZipRule = loaderData.zipMode !== "all";
+  const zipList = useMemo(() => parseZipCodes(zipCodes), [zipCodes]);
+  const prefixes = zipList.codes.filter((code) => code.endsWith("*")).length;
+
+  // Adds the codes of a CSV file to the ones already in the field. The file
+  // is read in the browser and never uploaded.
+  const importCsv = async (field: { files: readonly File[]; value: string | null }) => {
+    const file = field.files[0];
+    if (!file) {
+      return;
+    }
+    const list = readZipCsv(await file.text());
+    field.value = ""; // So the same file can be chosen again.
+    if (list === null) {
+      setCsvMessage(
+        `${file.name}: it isn't clear which column has the postal codes. Title it "Postal code" or keep only that column.`,
+      );
+      return;
+    }
+    const known = new Set(zipList.codes);
+    const added = list.codes.filter((code) => !known.has(code));
+    setZipCodes(
+      [...zipList.codes, ...added, ...zipList.invalid].join(", "),
+    );
+    const read = `${file.name}: ${list.codes.length} read, ${added.length} added`;
+    setCsvMessage(
+      list.invalid.length === 0
+        ? `${read}.`
+        : `${read}, ${list.invalid.length} skipped (${describeInvalid(list.invalid)}).`,
+    );
+  };
+
   const isSaving =
     navigation.state === "submitting" || navigation.state === "loading";
 
@@ -396,6 +498,8 @@ export default function PaymentCustomization() {
     products !== loaderData.products ||
     collections !== loaderData.collections ||
     productTags !== loaderData.productTags ||
+    zipMode !== loaderData.zipMode ||
+    zipCodes !== loaderData.zipCodes ||
     paymentMethodNames !== loaderData.paymentMethodNames;
 
   // Loaders revalidate after a save: realign local state with the
@@ -410,6 +514,9 @@ export default function PaymentCustomization() {
     setProducts(loaderData.products);
     setCollections(loaderData.collections);
     setProductTags(loaderData.productTags);
+    setZipMode(loaderData.zipMode);
+    setZipCodes(loaderData.zipCodes);
+    setCsvMessage("");
     setPaymentMethodNames(loaderData.paymentMethodNames);
   }, [loaderData]);
 
@@ -479,6 +586,8 @@ export default function PaymentCustomization() {
         products,
         collections,
         productTags,
+        zipMode,
+        zipCodes,
         paymentMethodNames,
       },
       { method: "POST" },
@@ -495,6 +604,9 @@ export default function PaymentCustomization() {
     setProducts(loaderData.products);
     setCollections(loaderData.collections);
     setProductTags(loaderData.productTags);
+    setZipMode(loaderData.zipMode);
+    setZipCodes(loaderData.zipCodes);
+    setCsvMessage("");
     setPaymentMethodNames(loaderData.paymentMethodNames);
     shopify.saveBar.hide(saveBarId);
   };
@@ -682,6 +794,82 @@ export default function PaymentCustomization() {
           />
         </s-stack>
       </s-section>
+
+      {(plan.status !== "off" || hasSavedZipRule) && (
+        <s-section heading="Delivery postal code (Pro)">
+          <s-stack direction="block" gap="base">
+            {plan.status === "free" && hasSavedZipRule && (
+              <s-banner tone="warning" heading="This rule is off">
+                <s-paragraph>
+                  It needs the Pro plan, which is not active. Your list is saved
+                  and the other rules keep working.
+                </s-paragraph>
+              </s-banner>
+            )}
+
+            {plan.status === "free" && (
+              <s-stack direction="block" gap="base">
+                <s-paragraph>
+                  Hide Cash on Delivery in the postal codes you choose, or offer
+                  it only there. All the other rules are free and stay free.
+                </s-paragraph>
+                <s-button href={loaderData.plansUrl} target="_top">
+                  See plans
+                </s-button>
+              </s-stack>
+            )}
+
+            {plan.status === "unknown" && (
+              <s-paragraph>
+                Your plan could not be checked right now. Reload the page to try
+                again.
+              </s-paragraph>
+            )}
+
+            {(plan.status === "pro" || hasSavedZipRule) && (
+              <s-select
+                label="Postal codes"
+                details="Uses the delivery address entered at checkout. While the postal code is not known, this rule hides nothing."
+                value={zipMode}
+                error={fieldErrors.zipMode}
+                onChange={(event) => setZipMode(event.currentTarget.value)}
+              >
+                <s-option value="all">All postal codes (no postal code rule)</s-option>
+                <s-option value="hide">
+                  Hide Cash on Delivery in these postal codes
+                </s-option>
+                <s-option value="only">
+                  Offer Cash on Delivery only in these postal codes
+                </s-option>
+              </s-select>
+            )}
+
+            {zipMode !== "all" && (
+              <s-stack direction="block" gap="base">
+                <s-text-area
+                  label="Postal code list"
+                  details="Separate codes with commas or new lines. Use a prefix for a whole area: 1100* covers every code that starts with 1100. About 1,400 six-digit codes fit."
+                  rows={8}
+                  value={zipCodes}
+                  error={fieldErrors.zipCodes}
+                  onInput={(event) => setZipCodes(event.currentTarget.value)}
+                />
+                <s-paragraph>
+                  {`Postal codes: ${zipList.codes.length - prefixes}. Prefixes: ${prefixes}.`}
+                  {zipList.invalid.length > 0 &&
+                    ` Not valid: ${zipList.invalid.length} (${describeInvalid(zipList.invalid)}).`}
+                </s-paragraph>
+                <s-drop-zone
+                  label="Add from a CSV file"
+                  accept=".csv,.txt"
+                  onChange={(event) => importCsv(event.currentTarget)}
+                />
+                {csvMessage && <s-paragraph>{csvMessage}</s-paragraph>}
+              </s-stack>
+            )}
+          </s-stack>
+        </s-section>
+      )}
     </s-page>
   );
 }

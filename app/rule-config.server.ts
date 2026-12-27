@@ -6,6 +6,16 @@
 // Every field is optional. Configurations saved before minimumTotal and
 // the country rule existed ({ threshold } or { threshold,
 // paymentMethodNames }) are read, saved and run exactly as before.
+//
+// The postal code rule (Pro plan) is saved apart, in the "zip-rule"
+// metafield: { zipMode, zipCodes, zipUntil? }.
+
+import {
+  describeInvalid,
+  joinZipCodes,
+  MAX_ZIP_LIST_LENGTH,
+  parseZipCodes,
+} from "./postal-codes.ts";
 
 export type CountryMode = "all" | "hide" | "only";
 export type ProductMode = "all" | "hide" | "only";
@@ -16,6 +26,15 @@ export type ProductMode = "all" | "hide" | "only";
 export type PickedItem = { id: string; title: string };
 export type RuleLabels = Record<string, string>;
 export const RULE_LABELS_KEY = "rule-labels";
+
+export const ZIP_RULE_KEY = "zip-rule";
+export type ZipRule = {
+  zipMode: "hide" | "only";
+  zipCodes: string; // see joinZipCodes
+  // Last paid day (YYYY-MM-DD), only when the Pro plan is ending or has
+  // ended. The Function switches this rule off after that day.
+  zipUntil?: string;
+};
 
 export type RuleConfig = {
   threshold: number | null; // maximum cart total
@@ -39,6 +58,8 @@ export type RuleForm = {
   products: string; // JSON: PickedItem[]
   collections: string; // JSON: PickedItem[]
   productTags: string;
+  zipMode: string;
+  zipCodes: string;
   paymentMethodNames: string;
 };
 
@@ -50,6 +71,8 @@ export type RuleFormErrors = {
   productMode?: string;
   products?: string;
   productTags?: string;
+  zipMode?: string;
+  zipCodes?: string;
   paymentMethodNames?: string;
   rules?: string;
 };
@@ -117,6 +140,8 @@ export const EMPTY_RULE_FORM: RuleForm = {
   products: "[]",
   collections: "[]",
   productTags: "",
+  zipMode: "all",
+  zipCodes: "",
   paymentMethodNames: "",
 };
 
@@ -223,6 +248,27 @@ export function parseRuleConfig(
   };
 }
 
+// null = no postal code rule: never set, or removed ("{}").
+export function parseZipRule(rawValue: string | null | undefined): ZipRule | null {
+  try {
+    const { zipMode, zipCodes, zipUntil } = JSON.parse(rawValue ?? "") ?? {};
+    if (
+      (zipMode !== "hide" && zipMode !== "only") ||
+      typeof zipCodes !== "string" ||
+      zipCodes.trim() === ""
+    ) {
+      return null;
+    }
+    return {
+      zipMode,
+      zipCodes,
+      ...(typeof zipUntil === "string" ? { zipUntil } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
 // True when at least one rule can hide COD.
 export function hasRule(config: RuleConfig): boolean {
   return (
@@ -236,9 +282,14 @@ export function hasRule(config: RuleConfig): boolean {
 export function ruleConfigToForm(
   config: RuleConfig | null,
   labels: RuleLabels = {},
+  zipRule: ZipRule | null = null,
 ): RuleForm {
+  const zipForm = {
+    zipMode: zipRule?.zipMode ?? "all",
+    zipCodes: zipRule?.zipCodes.split(" ").join(", ") ?? "",
+  };
   if (config === null) {
-    return { ...EMPTY_RULE_FORM };
+    return { ...EMPTY_RULE_FORM, ...zipForm };
   }
   const withTitles = (ids: string[]): string =>
     JSON.stringify(
@@ -257,6 +308,7 @@ export function ruleConfigToForm(
     products: withTitles(config.productIds),
     collections: withTitles(config.collectionIds),
     productTags: config.productTags.join(", "),
+    ...zipForm,
     paymentMethodNames: config.paymentMethodNames.join(", "),
   };
 }
@@ -332,10 +384,13 @@ function parseAmountField(raw: string): number | null | "invalid" {
 // Server-side validation of the form. On success returns the exact JSON
 // object to store in the metafield. Key order keeps a re-saved old rule
 // byte-identical: { threshold, paymentMethodNames }.
-export function validateRuleForm(
-  form: RuleForm,
-):
-  | { ok: true; config: Record<string, unknown>; labels: RuleLabels | null }
+export function validateRuleForm(form: RuleForm):
+  | {
+      ok: true;
+      config: Record<string, unknown>;
+      labels: RuleLabels | null;
+      zipRule: ZipRule | null;
+    }
   | { ok: false; errors: RuleFormErrors } {
   const errors: RuleFormErrors = {};
 
@@ -412,6 +467,26 @@ export function validateRuleForm(
     }
   }
 
+  const zipMode = form.zipMode || "all";
+  let zipRule: ZipRule | null = null;
+  if (zipMode === "hide" || zipMode === "only") {
+    const { codes, invalid } = parseZipCodes(form.zipCodes);
+    const zipCodes = joinZipCodes(codes);
+    if (invalid.length > 0) {
+      errors.zipCodes = `Not a valid postal code: ${describeInvalid(invalid)}. Correct or remove it. For a whole area use a prefix such as 1100*.`;
+    } else if (codes.length === 0) {
+      errors.zipCodes = "Enter at least one postal code.";
+    } else if (zipCodes.length > MAX_ZIP_LIST_LENGTH) {
+      const fitting = Math.floor(
+        (MAX_ZIP_LIST_LENGTH * codes.length) / zipCodes.length,
+      );
+      errors.zipCodes = `The list is too long: ${codes.length} postal codes, about ${fitting} fit. Replace whole areas with a prefix such as 1100*.`;
+    }
+    zipRule = { zipMode, zipCodes };
+  } else if (zipMode !== "all") {
+    errors.zipMode = "Choose one of the options.";
+  }
+
   const paymentMethodNames = splitNames(form.paymentMethodNames);
   if (paymentMethodNames.length > MAX_NAMES) {
     errors.paymentMethodNames = `Enter at most ${MAX_NAMES} names.`;
@@ -423,7 +498,8 @@ export function validateRuleForm(
     threshold === null &&
     minimumTotal === null &&
     countryMode === "all" &&
-    productMode === "all"
+    productMode === "all" &&
+    zipMode === "all"
   ) {
     errors.rules =
       "Set at least one rule: a maximum, a minimum, a delivery country rule or a product rule.";
@@ -467,7 +543,7 @@ export function validateRuleForm(
     };
   }
 
-  return { ok: true, config, labels };
+  return { ok: true, config, labels, zipRule };
 }
 
 function formatAmount(amount: number, currencyCode: string): string {
@@ -495,8 +571,9 @@ function describeProducts(config: RuleConfig): string {
 export function summarizeRule(
   config: RuleConfig | null,
   currencyCode: string,
+  zipRule: ZipRule | null = null,
 ): string {
-  if (config === null || !hasRule(config)) {
+  if (config === null || (!hasRule(config) && zipRule === null)) {
     return "Not configured";
   }
   const parts: string[] = [];
@@ -515,6 +592,10 @@ export function summarizeRule(
     parts.push(`if the cart contains any of: ${describeProducts(config)}`);
   } else if (config.productMode === "only") {
     parts.push(`unless the cart contains only: ${describeProducts(config)}`);
+  }
+  if (zipRule !== null) {
+    const codes = count(zipRule.zipCodes.split(" "), "postal code", "postal codes");
+    parts.push(`${zipRule.zipMode === "hide" ? "in" : "outside"} ${codes[0]}`);
   }
   return `Hides COD ${parts.join(" · ")}`;
 }
