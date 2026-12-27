@@ -12,14 +12,18 @@ const NO_CHANGES: CartPaymentMethodsTransformRunResult = {
 // their own manual method with a local name (e.g. "Utánvét"), so an
 // English-only match silently does nothing in most non-English stores.
 // Matching is a case- and accent-insensitive "contains" check: short
-// stems such as "dobírk" cover several grammatical forms.
+// stems such as "dobirk" cover several grammatical forms.
+//
+// Written already normalized (what normalizeName returns), because
+// normalizing them on every run cost a third of the instruction limit.
+// A name added here must be lower case, without accents or hyphens.
 const DEFAULT_COD_NAMES = [
   "cash on delivery", // en
   "contrassegno", // it
   "pagamento alla consegna", // it
   "nachnahme", // de
-  "paiement à la livraison", // fr
-  "contre-remboursement", // fr
+  "paiement a la livraison", // fr: paiement à la livraison
+  "contre remboursement", // fr: contre-remboursement
   "contra reembolso", // es
   "contrareembolso", // es
   "pago contra entrega", // es
@@ -27,21 +31,21 @@ const DEFAULT_COD_NAMES = [
   "pagamento na entrega", // pt
   "pagamento contra entrega", // pt
   "rembours", // nl
-  "utánvét", // hu
+  "utanvet", // hu: utánvét
   "za pobraniem", // pl
-  "płatność przy odbiorze", // pl
-  "dobírk", // cs: dobírka, dobírkou
+  "płatnosc przy odbiorze", // pl: płatność przy odbiorze
+  "dobirk", // cs: dobírka, dobírkou
   "dobierk", // sk: dobierka, dobierkou
   "ramburs", // ro
-  "plată la livrare", // ro
-  "pouzeć", // hr/sr/bs: pouzeće, pouzećem
+  "plata la livrare", // ro: plată la livrare
+  "pouzec", // hr/sr/bs: pouzeće, pouzećem
   "po povzetju", // sl
   "наложен платеж", // bg
-  "наложенный платёж", // ru
+  "наложенныи платеж", // ru: наложенный платёж
   "оплата при получении", // ru
-  "накладений платіж", // uk
-  "αντικαταβολή", // el
-  "kapıda ödeme", // tr
+  "накладении платіж", // uk: накладений платіж
+  "αντικαταβολη", // el: αντικαταβολή
+  "kapida odeme", // tr: kapıda ödeme
   "الدفع عند الاستلام", // ar
 ];
 
@@ -63,12 +67,12 @@ function normalizeName(value: string): string {
     .trim();
 }
 
-const NORMALIZED_DEFAULT_COD_NAMES = DEFAULT_COD_NAMES.map(normalizeName);
-
 // "COD" on its own, as a whole word: matches "COD" or "Pagamento (COD)"
 // but not "Barcode" or "Código".
 const COD_WORD = /(^|[^a-z0-9])cod([^a-z0-9]|$)/;
 
+// extraNames must already be normalized: the caller does it once, not
+// once per payment method.
 function isCashOnDelivery(name: string, extraNames: string[]): boolean {
   const normalized = normalizeName(name);
 
@@ -76,14 +80,10 @@ function isCashOnDelivery(name: string, extraNames: string[]): boolean {
     return true;
   }
 
-  const candidates = [
-    ...NORMALIZED_DEFAULT_COD_NAMES,
-    ...extraNames.map(normalizeName),
-  ];
+  const matches = (candidate: string) =>
+    candidate !== "" && normalized.includes(candidate);
 
-  return candidates.some(
-    (candidate) => candidate !== "" && normalized.includes(candidate)
-  );
+  return DEFAULT_COD_NAMES.some(matches) || extraNames.some(matches);
 }
 
 // Shape of the JSON stored in the configuration metafield:
@@ -334,10 +334,9 @@ export function cartPaymentMethodsTransformRun(
 
   // Hide every matching method: a store can have more than one COD
   // method (e.g. Shopify's default one plus a custom local one).
+  const extraNames = configuration.paymentMethodNames.map(normalizeName);
   const operations = input.paymentMethods
-    .filter((method) =>
-      isCashOnDelivery(method.name, configuration.paymentMethodNames)
-    )
+    .filter((method) => isCashOnDelivery(method.name, extraNames))
     .map((method) => ({
       paymentMethodHide: {
         paymentMethodId: method.id,
