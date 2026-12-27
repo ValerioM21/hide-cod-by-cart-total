@@ -26,6 +26,14 @@ const ENTRIES: Entry[] = [
   },
   {
     date: "December 27, 2026",
+    title: "Terms of Service and clearer privacy policy",
+    changes: [
+      "The app now has Terms of Service, including the data processing terms for merchants. You can read them at any time from the app's home page.",
+      "The privacy policy explains more precisely which checkout data the app reads and how technical records are handled.",
+    ],
+  },
+  {
+    date: "December 27, 2026",
     title: "Rules by product, collection or tag",
     changes: [
       "Hide Cash on Delivery when the cart contains certain products, or offer it only when every product in the cart is on your list.",
@@ -95,7 +103,7 @@ export default function Changelog() {
       </p>
 
       {ENTRIES.map((entry) => (
-        <section key={entry.date}>
+        <section key={entry.title}>
           <h2 style={styles.h2}>{entry.title}</h2>
           <p style={styles.date}>{entry.date}</p>
           <ul>

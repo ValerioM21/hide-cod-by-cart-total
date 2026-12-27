@@ -3,8 +3,7 @@ export const meta = () => [
   { name: "robots", content: "noindex" },
 ];
 
-// Set this to the day the postal code rule is released.
-const UPDATED = "January 2027";
+const UPDATED = "December 27, 2026";
 
 const styles = {
   main: {
@@ -43,7 +42,8 @@ export default function Privacy() {
         or below a minimum, and, if the merchant sets it, depending on the
         country or postal code the order is delivered to or on the products in
         the cart. It does this with a Shopify Function that runs inside
-        Shopify's own checkout.
+        Shopify's own checkout. The postal code rule belongs to a paid plan and
+        is used only where that plan is available.
       </p>
 
       <h2 style={styles.h2}>What the App stores</h2>
@@ -74,10 +74,9 @@ export default function Privacy() {
       </p>
 
       <p>
-        The postal code rule is part of a paid plan. Shopify handles the plan,
-        the charges and the payment. The App only asks Shopify which plan the
-        store is on, does not store the answer, and never receives payment
-        details.
+        For paid plans, Shopify handles the plan, the charges and the payment.
+        The App only asks Shopify which plan the store is on, does not store the
+        answer, and never receives payment details.
       </p>
 
       <h2 style={styles.h2}>Server logs</h2>
@@ -115,14 +114,21 @@ export default function Privacy() {
       </p>
       <p>
         When a buyer reaches checkout, the Shopify Function reads the cart
-        total, the country and the postal code of the delivery address (nothing
-        else from the address) and which products are in the cart
-        (their ID and whether they belong to the collections or have the tags
-        chosen by the merchant) in order to decide whether Cash on Delivery
-        should be shown. The postal code is used only to check whether it is in
-        the list written by the merchant; without that list it is ignored. These
-        values are evaluated on Shopify's servers at that moment and are never
-        sent to, logged by, or retained by the App.
+        total, the country and, from the release of the postal code rule, the
+        postal code of the delivery address (nothing else from the address) and
+        which products are in the cart (their ID and whether they belong to the
+        collections or have the tags chosen by the merchant) in order to decide
+        whether Cash on Delivery should be shown. The postal code is used only
+        to check whether it is in the list written by the merchant; without
+        that list it is ignored. These values are evaluated on Shopify's servers
+        and are never sent to, or stored by, the App's own server or database.
+      </p>
+      <p>
+        Shopify keeps a technical record of each run of the Function for up to
+        30 days. Shopify can make these records, including the values above,
+        visible to the developer in its Dev Dashboard. They are opened only to
+        investigate a malfunction or to answer a merchant's request, are not
+        copied elsewhere, and every access is written in an internal register.
       </p>
 
       <h2 style={styles.h2}>Where data is stored</h2>
@@ -182,6 +188,12 @@ export default function Privacy() {
         Data Privacy Framework. Event-level data is kept in Google Analytics for
         14 months. You can object by writing to the contact address below or by
         blocking Google Analytics in your browser.
+      </p>
+
+      <h2 style={styles.h2}>Agreement with merchants</h2>
+      <p>
+        The <a href="/terms">Terms of Service</a> include the data processing
+        terms that apply when the App handles data about a merchant's customers.
       </p>
 
       <h2 style={styles.h2}>Merchant rights</h2>

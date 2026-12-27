@@ -288,6 +288,20 @@ export default function Index() {
           </s-stack>
         </s-section>
       )}
+
+      <s-section>
+        <s-paragraph>
+          Using the app means accepting the{" "}
+          <s-link href="/terms" target="_blank">
+            Terms of Service
+          </s-link>
+          , which include the data processing terms. See also the{" "}
+          <s-link href="/privacy" target="_blank">
+            Privacy Policy
+          </s-link>
+          .
+        </s-paragraph>
+      </s-section>
     </s-page>
   );
 }
