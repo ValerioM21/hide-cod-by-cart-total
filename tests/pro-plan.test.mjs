@@ -202,7 +202,7 @@ test("a saved rule opens in the form and saves the same", () => {
   assert.deepEqual(validateRuleForm(form).zipRule, zipRule);
   assert.equal(
     summarizeRule(parseRuleConfig('{"threshold":100}'), "INR", zipRule),
-    "Hides COD above 100 INR · outside 2 postal codes",
+    "Hides COD above 100 INR · outside 1 postal code and 1 prefix",
   );
   for (const value of [null, "", "{}", "null", "[]", "{bad", '{"zipMode":"hide"}']) {
     assert.equal(parseZipRule(value), null);

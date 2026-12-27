@@ -594,8 +594,13 @@ export function summarizeRule(
     parts.push(`unless the cart contains only: ${describeProducts(config)}`);
   }
   if (zipRule !== null) {
-    const codes = count(zipRule.zipCodes.split(" "), "postal code", "postal codes");
-    parts.push(`${zipRule.zipMode === "hide" ? "in" : "outside"} ${codes[0]}`);
+    const entries = zipRule.zipCodes.split(" ");
+    const isPrefix = (entry: string) => entry.endsWith("*");
+    const listed = [
+      ...count(entries.filter((entry) => !isPrefix(entry)), "postal code", "postal codes"),
+      ...count(entries.filter(isPrefix), "prefix", "prefixes"),
+    ].join(" and ");
+    parts.push(`${zipRule.zipMode === "hide" ? "in" : "outside"} ${listed}`);
   }
   return `Hides COD ${parts.join(" · ")}`;
 }
