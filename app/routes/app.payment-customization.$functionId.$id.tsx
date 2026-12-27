@@ -7,6 +7,7 @@ import type {
 import { authenticate } from "../shopify.server";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 import {
   useActionData,
   useLoaderData,
@@ -273,6 +274,31 @@ export default function PaymentCustomization() {
     const option = countryOptions.find((country) => country.code === code);
     return option ? `${option.name} (${code})` : code;
   };
+  // Adds the picked country and puts the menu back on its placeholder.
+  const addCountry = (field: { value: string }) => {
+    const code = field.value;
+    field.value = "";
+    if (code && !selectedCountries.includes(code)) {
+      setCountryCodes([...selectedCountries, code].join(", "));
+    }
+  };
+  // On a closed menu every key pressed changes the value ("Hu" goes
+  // through Haiti), so while typing the country is added only on Enter or
+  // when leaving the field. A mouse choice is added at once.
+  const typingCountry = useRef(false);
+  // Spread on the menu: s-select handles these events, but its types only
+  // declare change, input, focus and blur.
+  const countryMenuEvents = {
+    onPointerDown: () => {
+      typingCountry.current = false;
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLElementTagNameMap["s-select"]>) => {
+      typingCountry.current = event.key !== "Enter";
+      if (event.key === "Enter") {
+        addCountry(event.currentTarget);
+      }
+    },
+  };
 
   const isSaving =
     navigation.state === "submitting" || navigation.state === "loading";
@@ -450,14 +476,13 @@ export default function PaymentCustomization() {
               details="Select a country to add it to the list. Repeat to add more."
               value=""
               error={fieldErrors.countryCodes}
+              {...countryMenuEvents}
               onChange={(event) => {
-                const code = event.currentTarget.value;
-                // Back to the placeholder, ready for the next country.
-                event.currentTarget.value = "";
-                if (code && !selectedCountries.includes(code)) {
-                  setCountryCodes([...selectedCountries, code].join(", "));
+                if (!typingCountry.current) {
+                  addCountry(event.currentTarget);
                 }
               }}
+              onBlur={(event) => addCountry(event.currentTarget)}
             >
               {countryOptions
                 .filter(({ code }) => !selectedCountries.includes(code))
