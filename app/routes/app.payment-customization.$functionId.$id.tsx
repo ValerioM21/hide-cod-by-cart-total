@@ -19,6 +19,7 @@ import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import {
   EMPTY_RULE_FORM,
+  listCountryOptions,
   parseRuleConfig,
   ruleConfigToForm,
   validateRuleForm,
@@ -59,11 +60,12 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
   const { id } = params;
   const { admin } = await authenticate.admin(request);
   const currencyCode = await readShopCurrency(admin);
+  const countryOptions = listCountryOptions();
 
   // CREATE branch: Shopify opens .../new, nothing exists yet, so we
   // return an empty form.
   if (id === "new") {
-    return { title: "", ...EMPTY_RULE_FORM, currencyCode };
+    return { title: "", ...EMPTY_RULE_FORM, currencyCode, countryOptions };
   }
 
   // EDIT branch: `id` is the numeric part of the PaymentCustomization GID.
@@ -90,7 +92,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 
   // Unknown id: fall back to an empty form rather than throwing.
   if (!customization) {
-    return { title: "", ...EMPTY_RULE_FORM, currencyCode };
+    return { title: "", ...EMPTY_RULE_FORM, currencyCode, countryOptions };
   }
 
   // Same defensive parse as the Function: metafield contents are not
@@ -102,6 +104,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
     title: customization.title ?? "",
     ...ruleConfigToForm(config),
     currencyCode,
+    countryOptions,
   };
 };
 
@@ -261,6 +264,15 @@ export default function PaymentCustomization() {
   const generalErrors = Array.isArray(errors) ? errors : [];
 
   const currencyLabel = loaderData.currencyCode || "store currency";
+
+  // The form still holds and sends the codes as one string ("HU, RO"), the
+  // same format the loader returns: only the way to pick them is a menu.
+  const { countryOptions } = loaderData;
+  const selectedCountries = countryCodes ? countryCodes.split(", ") : [];
+  const countryLabel = (code: string) => {
+    const option = countryOptions.find((country) => country.code === code);
+    return option ? `${option.name} (${code})` : code;
+  };
 
   const isSaving =
     navigation.state === "submitting" || navigation.state === "loading";
@@ -432,13 +444,50 @@ export default function PaymentCustomization() {
           </s-select>
 
           {countryMode !== "all" && (
-            <s-text-field
-              label="Country codes"
-              details="Two-letter codes separated by commas, e.g. HU, RO, SK. Use GB for the United Kingdom."
-              value={countryCodes}
+            <s-select
+              label="Countries"
+              placeholder="Select a country to add"
+              details="Select a country to add it to the list. Repeat to add more."
+              value=""
               error={fieldErrors.countryCodes}
-              onInput={(event) => setCountryCodes(event.currentTarget.value)}
-            />
+              onChange={(event) => {
+                const code = event.currentTarget.value;
+                // Back to the placeholder, ready for the next country.
+                event.currentTarget.value = "";
+                if (code && !selectedCountries.includes(code)) {
+                  setCountryCodes([...selectedCountries, code].join(", "));
+                }
+              }}
+            >
+              {countryOptions
+                .filter(({ code }) => !selectedCountries.includes(code))
+                .map(({ code }) => (
+                  <s-option key={code} value={code}>
+                    {countryLabel(code)}
+                  </s-option>
+                ))}
+            </s-select>
+          )}
+
+          {countryMode !== "all" && selectedCountries.length > 0 && (
+            <s-stack direction="inline" gap="small-200">
+              {selectedCountries.map((code) => (
+                <s-clickable-chip
+                  key={code}
+                  removable
+                  accessibilityLabel={`Remove ${countryLabel(code)}`}
+                  onRemove={() =>
+                    setCountryCodes(
+                      selectedCountries
+                        .filter((selected) => selected !== code)
+                        .join(", "),
+                    )
+                  }
+                >
+                  {countryLabel(code)}
+                </s-clickable-chip>
+              ))}
+            </s-stack>
           )}
 
           <s-text-field

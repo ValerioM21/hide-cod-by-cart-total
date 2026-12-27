@@ -65,6 +65,22 @@ const SHOPIFY_COUNTRY_CODES = new Set(
     .split(" "),
 );
 
+// Accepted if already saved, but not offered in the menu: AN (Netherlands
+// Antilles) no longer exists and ZZ means "unknown region".
+const NOT_OFFERED = new Set(["AN", "ZZ"]);
+
+export type CountryOption = { code: string; name: string };
+
+// The countries for the form's menu, by English name. Built on the server
+// and sent by the loader, so server and browser render the same names.
+export function listCountryOptions(): CountryOption[] {
+  const names = new Intl.DisplayNames(["en"], { type: "region" });
+  return [...SHOPIFY_COUNTRY_CODES]
+    .filter((code) => !NOT_OFFERED.has(code))
+    .map((code) => ({ code, name: names.of(code) ?? code }))
+    .sort((a, b) => a.name.localeCompare(b.name, "en"));
+}
+
 export const EMPTY_RULE_FORM: RuleForm = {
   threshold: "",
   minimumTotal: "",
@@ -243,7 +259,7 @@ export function validateRuleForm(
       (code) => !SHOPIFY_COUNTRY_CODES.has(code),
     );
     if (countryCodes.length === 0) {
-      errors.countryCodes = "Enter at least one country code, e.g. HU.";
+      errors.countryCodes = "Choose at least one country.";
     } else if (invalid.includes("UK")) {
       errors.countryCodes = "Use GB for the United Kingdom.";
     } else if (invalid.length > 0) {

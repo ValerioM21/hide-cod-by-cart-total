@@ -15,6 +15,14 @@ type Entry = {
 
 const ENTRIES: Entry[] = [
   {
+    date: "December 27, 2026",
+    title: "Choose countries by name",
+    changes: [
+      "Pick the delivery countries from a menu with their full names, instead of typing two-letter codes.",
+      "Countries you already saved are kept and now show their full name.",
+    ],
+  },
+  {
     date: "December 23, 2026",
     title: "Minimum order total and delivery country",
     changes: [
