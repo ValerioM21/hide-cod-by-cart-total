@@ -3,7 +3,7 @@ export const meta = () => [
   { name: "robots", content: "noindex" },
 ];
 
-const UPDATED = "December 23, 2026";
+const UPDATED = "December 27, 2026";
 
 const styles = {
   main: {
@@ -40,7 +40,8 @@ export default function Privacy() {
         The App hides the Cash on Delivery payment method at checkout according
         to rules chosen by the merchant: when the cart total is above a maximum
         or below a minimum, and, if the merchant sets it, depending on the
-        country the order is delivered to. It does this with a Shopify Function
+        country the order is delivered to or on the products in the cart. It
+        does this with a Shopify Function
         that runs inside Shopify's own checkout.
       </p>
 
@@ -59,9 +60,16 @@ export default function Privacy() {
         </li>
       </ul>
       <p>
-        The rules configured by the merchant (amounts, countries, and payment
-        method names) are not stored by the App. They are saved as a metafield
-        on the merchant's own store, on Shopify's infrastructure.
+        The rules configured by the merchant (amounts, countries, chosen
+        products, collections and product tags, and payment method names) are
+        not stored by the App. They are saved as metafields on the merchant's
+        own store, on Shopify's infrastructure.
+      </p>
+      <p>
+        To choose products or collections for a rule, the App asks the merchant
+        for permission to read the store's products. The permission is optional,
+        is requested only when this feature is used, and is used only to let the
+        merchant choose them.
       </p>
 
       <h2 style={styles.h2}>Server logs</h2>
@@ -98,10 +106,12 @@ export default function Privacy() {
         payment details, or order history.
       </p>
       <p>
-        When a buyer reaches checkout, the Shopify Function reads the cart total
-        and the country of the delivery address (a two-letter code such as
-        "HU", nothing else from the address) in order to decide whether Cash on
-        Delivery should be shown. These values are evaluated by Shopify at that
+        When a buyer reaches checkout, the Shopify Function reads the cart
+        total, the country of the delivery address (a two-letter code such as
+        "HU", nothing else from the address) and which products are in the cart
+        (their ID and whether they belong to the collections or have the tags
+        chosen by the merchant) in order to decide whether Cash on Delivery
+        should be shown. These values are evaluated by Shopify at that
         moment and are never sent to, logged by, or retained by the App.
       </p>
 

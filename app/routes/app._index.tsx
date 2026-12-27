@@ -14,12 +14,24 @@ import { parseRuleConfig, summarizeRule } from "../rule-config.server";
 const FUNCTION_HANDLE = "payment-customization";
 const BASE_PATH = `/app/payment-customization/${FUNCTION_HANDLE}`;
 
-// Announcement of the minimum and country rules, shown to stores that
-// already have a customization. Dismissing it is remembered in this
-// browser only (localStorage, no personal data); it also stops showing
-// on its own after BANNER_UNTIL. A new announcement needs a new key.
-const BANNER_KEY = "hide-cod:dismissed:2026-12-minimum-and-country";
-const BANNER_UNTIL = "2027-03-01";
+// Two notices, one at a time, for stores that already have a
+// customization. Closing one is remembered in this browser only
+// (localStorage, no personal data).
+//
+// Announcement of the newest rules. It also stops showing on its own
+// after ANNOUNCEMENT_UNTIL. A new announcement needs a new key.
+const ANNOUNCEMENT_KEY = "hide-cod:dismissed:2026-12-products";
+const ANNOUNCEMENT_UNTIL = "2027-03-01";
+
+// Review request. Shopify's review modal (asked after a save) never shows
+// in the first 24 hours after installing, which is when most merchants
+// set up their rule and leave. This covers those who come back later.
+// App Store rules: neutral wording, no incentive, a way to opt out, and
+// not during onboarding, hence the minimum age of the rule.
+const REVIEW_KEY = "hide-cod:dismissed:review";
+const REVIEW_AFTER_DAYS = 3;
+const REVIEW_URL =
+  "https://apps.shopify.com/hide-cod-by-cart-total#modal-show=WriteReviewModal";
 
 type CustomizationRow = {
   id: string; // numeric part of the GID, ready for edit links
@@ -47,6 +59,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             enabled
             metafield(namespace: "$app:payment-customization", key: "function-configuration") {
               value
+              createdAt
             }
           }
         }
@@ -83,32 +96,36 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     summary: summarizeRule(parseRuleConfig(node.metafield?.value), currencyCode),
   }));
 
-  return { customizations };
+  // Has a rule been in place long enough to have an opinion on the app?
+  const reviewBefore = Date.now() - REVIEW_AFTER_DAYS * 24 * 60 * 60 * 1000;
+  const canAskReview = nodes.some(
+    (node: any) => Date.parse(node.metafield?.createdAt ?? "") < reviewBefore,
+  );
+  const showAnnouncement = Date.now() < Date.parse(ANNOUNCEMENT_UNTIL);
+
+  return { customizations, canAskReview, showAnnouncement };
 };
 
 // Decided in the browser only (after hydration), so the server never
-// renders the banner and it cannot flash for stores that closed it.
-function useAnnouncement(): [boolean, () => void] {
+// renders the notice and it cannot flash for stores that closed it.
+function useNotice(key: string): [boolean, () => void] {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    if (new Date() >= new Date(BANNER_UNTIL)) {
-      return;
-    }
     try {
-      if (window.localStorage.getItem(BANNER_KEY) === "1") {
+      if (window.localStorage.getItem(key) === "1") {
         return;
       }
     } catch {
       // Storage blocked: show it; closing it then lasts for this visit.
     }
     setVisible(true);
-  }, []);
+  }, [key]);
 
   const dismiss = () => {
     setVisible(false);
     try {
-      window.localStorage.setItem(BANNER_KEY, "1");
+      window.localStorage.setItem(key, "1");
     } catch {
       // Storage blocked: nothing to remember.
     }
@@ -118,24 +135,46 @@ function useAnnouncement(): [boolean, () => void] {
 }
 
 export default function Index() {
-  const { customizations } = useLoaderData<typeof loader>();
+  const { customizations, canAskReview, showAnnouncement } =
+    useLoaderData<typeof loader>();
   const isEmpty = customizations.length === 0;
-  const [announcementVisible, dismissAnnouncement] = useAnnouncement();
+  const [reviewOpen, dismissReview] = useNotice(REVIEW_KEY);
+  const [announcementOpen, dismissAnnouncement] = useNotice(ANNOUNCEMENT_KEY);
+  const reviewVisible = canAskReview && reviewOpen;
 
   return (
     <s-page heading="Payment customizations">
-      {announcementVisible && !isEmpty && (
+      {reviewVisible && (
+        <s-banner tone="info" heading="We value your feedback">
+          <s-paragraph>
+            How is the app working for you? An honest review, good or bad, helps
+            other merchants and helps improve the app.
+          </s-paragraph>
+          <s-button
+            slot="secondary-actions"
+            href={REVIEW_URL}
+            target="_blank"
+            onClick={dismissReview}
+          >
+            Write a review
+          </s-button>
+          <s-button slot="secondary-actions" onClick={dismissReview}>
+            Don&apos;t ask again
+          </s-button>
+        </s-banner>
+      )}
+
+      {showAnnouncement && announcementOpen && !reviewVisible && !isEmpty && (
         <s-banner
           tone="info"
-          heading="New: hide Cash on Delivery below a minimum order or by country"
+          heading="New: Cash on Delivery rules by product, collection or tag"
           dismissible
           onDismiss={dismissAnnouncement}
         >
           <s-paragraph>
-            Each customization can now also hide Cash on Delivery below a
-            minimum cart total, or depending on the delivery country (for
-            example, on orders shipped abroad). Your current settings keep
-            working as they are.{" "}
+            Each customization can now also hide Cash on Delivery for the
+            products you choose, below a minimum cart total, or depending on the
+            delivery country. Your current settings keep working as they are.{" "}
             {customizations.length === 1 ? (
               <Link to={`${BASE_PATH}/${customizations[0].id}`}>
                 Edit your customization
@@ -152,8 +191,8 @@ export default function Index() {
           <s-paragraph>
             Manage the payment customizations for your store. Each one hides
             Cash on Delivery at checkout depending on the cart total (above a
-            maximum or below a minimum) and, if you want, the delivery
-            country.
+            maximum or below a minimum), the delivery country or the products
+            in the cart.
           </s-paragraph>
           <Link to={`${BASE_PATH}/new`}>Create payment customization</Link>
         </s-stack>

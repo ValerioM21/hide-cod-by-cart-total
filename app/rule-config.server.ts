@@ -1,18 +1,31 @@
 // Reading, validating and summarising a rule's configuration in the
 // admin. It mirrors the JSON the Function reads from the metafield
 // (extensions/payment-customization/src/cart_payment_methods_transform_run.ts):
-//   { threshold?, minimumTotal?, paymentMethodNames?, countryMode?, countryCodes? }
+//   { threshold?, minimumTotal?, paymentMethodNames?, countryMode?, countryCodes?,
+//     productMode?, productIds?, collectionIds?, productTags? }
 // Every field is optional. Configurations saved before minimumTotal and
 // the country rule existed ({ threshold } or { threshold,
 // paymentMethodNames }) are read, saved and run exactly as before.
 
 export type CountryMode = "all" | "hide" | "only";
+export type ProductMode = "all" | "hide" | "only";
+
+// A product or collection chosen in Shopify's picker. The rule stores only
+// the id; titles are kept in a second metafield (see RULE_LABELS_KEY) so
+// the form can show them without reading the store's products again.
+export type PickedItem = { id: string; title: string };
+export type RuleLabels = Record<string, string>;
+export const RULE_LABELS_KEY = "rule-labels";
 
 export type RuleConfig = {
   threshold: number | null; // maximum cart total
   minimumTotal: number | null;
   countryMode: CountryMode; // "all" = no country rule
   countryCodes: string[];
+  productMode: ProductMode; // "all" = no product rule
+  productIds: string[];
+  collectionIds: string[];
+  productTags: string[];
   paymentMethodNames: string[];
 };
 
@@ -22,6 +35,10 @@ export type RuleForm = {
   minimumTotal: string;
   countryMode: string;
   countryCodes: string;
+  productMode: string;
+  products: string; // JSON: PickedItem[]
+  collections: string; // JSON: PickedItem[]
+  productTags: string;
   paymentMethodNames: string;
 };
 
@@ -30,6 +47,9 @@ export type RuleFormErrors = {
   minimumTotal?: string;
   countryMode?: string;
   countryCodes?: string;
+  productMode?: string;
+  products?: string;
+  productTags?: string;
   paymentMethodNames?: string;
   rules?: string;
 };
@@ -37,6 +57,13 @@ export type RuleFormErrors = {
 export const MAX_NAMES = 20;
 export const MAX_NAME_LENGTH = 100;
 export const MAX_COUNTRY_CODES = 250;
+// Shopify rejects input query variables with more than 100 elements
+// (collections, tags); same cap for products.
+export const MAX_PICKED = 100;
+export const MAX_TAG_LENGTH = 255;
+// Above this size Shopify passes null to the Function, i.e. the whole
+// rule would silently stop working.
+const MAX_CONFIG_BYTES = 10_000;
 
 const COUNTRY_CODE = /^[A-Z]{2}$/;
 
@@ -86,6 +113,10 @@ export const EMPTY_RULE_FORM: RuleForm = {
   minimumTotal: "",
   countryMode: "all",
   countryCodes: "",
+  productMode: "all",
+  products: "[]",
+  collections: "[]",
+  productTags: "",
   paymentMethodNames: "",
 };
 
@@ -109,6 +140,32 @@ function readCountryCodes(value: unknown): string[] {
     }
   }
   return codes;
+}
+
+function readStrings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (item): item is string => typeof item === "string" && item !== "",
+      )
+    : [];
+}
+
+// Titles saved next to the rule. Display only: missing or malformed ->
+// the form falls back to the id.
+export function parseRuleLabels(rawValue: string | null | undefined): RuleLabels {
+  try {
+    const parsed: unknown = JSON.parse(rawValue ?? "");
+    if (typeof parsed !== "object" || parsed === null) {
+      return {};
+    }
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    );
+  } catch {
+    return {};
+  }
 }
 
 // Returns null when the metafield is missing or is not a JSON object.
@@ -140,11 +197,24 @@ export function parseRuleConfig(
       ? record.countryMode
       : "all";
 
+  const productIds = readStrings(record.productIds);
+  const collectionIds = readStrings(record.collectionIds);
+  const productTags = readStrings(record.productTags);
+  const productMode: ProductMode =
+    (record.productMode === "hide" || record.productMode === "only") &&
+    productIds.length + collectionIds.length + productTags.length > 0
+      ? record.productMode
+      : "all";
+
   return {
     threshold: readAmount(record.threshold),
     minimumTotal: readAmount(record.minimumTotal),
     countryMode,
     countryCodes: countryMode === "all" ? [] : countryCodes,
+    productMode,
+    productIds: productMode === "all" ? [] : productIds,
+    collectionIds: productMode === "all" ? [] : collectionIds,
+    productTags: productMode === "all" ? [] : productTags,
     paymentMethodNames: Array.isArray(record.paymentMethodNames)
       ? record.paymentMethodNames.filter(
           (name): name is string => typeof name === "string",
@@ -158,20 +228,35 @@ export function hasRule(config: RuleConfig): boolean {
   return (
     config.threshold !== null ||
     config.minimumTotal !== null ||
-    config.countryMode !== "all"
+    config.countryMode !== "all" ||
+    config.productMode !== "all"
   );
 }
 
-export function ruleConfigToForm(config: RuleConfig | null): RuleForm {
+export function ruleConfigToForm(
+  config: RuleConfig | null,
+  labels: RuleLabels = {},
+): RuleForm {
   if (config === null) {
     return { ...EMPTY_RULE_FORM };
   }
+  const withTitles = (ids: string[]): string =>
+    JSON.stringify(
+      ids.map((id): PickedItem => ({
+        id,
+        title: labels[id] ?? `#${id.split("/").pop()}`,
+      })),
+    );
   return {
     threshold: config.threshold === null ? "" : String(config.threshold),
     minimumTotal:
       config.minimumTotal === null ? "" : String(config.minimumTotal),
     countryMode: config.countryMode,
     countryCodes: config.countryCodes.join(", "),
+    productMode: config.productMode,
+    products: withTitles(config.productIds),
+    collections: withTitles(config.collectionIds),
+    productTags: config.productTags.join(", "),
     paymentMethodNames: config.paymentMethodNames.join(", "),
   };
 }
@@ -205,6 +290,35 @@ export function splitCountryCodes(value: string): string[] {
   return codes;
 }
 
+// The picker's selection as the form sends it. Client input: anything
+// that is not a list of { id, title } of the right type is refused.
+function parsePickedItems(
+  raw: string,
+  type: "Product" | "Collection",
+): PickedItem[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw || "[]");
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) {
+    return null;
+  }
+  const validId = new RegExp(`^gid://shopify/${type}/\\d+$`);
+  const items = new Map<string, PickedItem>();
+  for (const item of parsed) {
+    if (typeof item?.id !== "string" || !validId.test(item.id)) {
+      return null;
+    }
+    items.set(item.id, {
+      id: item.id,
+      title: String(item.title ?? "").slice(0, 255),
+    });
+  }
+  return [...items.values()];
+}
+
 // Empty -> no rule. Otherwise a finite number of 0 or more.
 function parseAmountField(raw: string): number | null | "invalid" {
   const value = raw.trim();
@@ -221,7 +335,7 @@ function parseAmountField(raw: string): number | null | "invalid" {
 export function validateRuleForm(
   form: RuleForm,
 ):
-  | { ok: true; config: Record<string, unknown> }
+  | { ok: true; config: Record<string, unknown>; labels: RuleLabels | null }
   | { ok: false; errors: RuleFormErrors } {
   const errors: RuleFormErrors = {};
 
@@ -269,6 +383,35 @@ export function validateRuleForm(
     }
   }
 
+  const productMode = form.productMode || "all";
+  if (productMode !== "all" && productMode !== "hide" && productMode !== "only") {
+    errors.productMode = "Choose one of the options.";
+  }
+
+  // Like the countries: with "All products" the choices are ignored.
+  let products: PickedItem[] = [];
+  let collections: PickedItem[] = [];
+  let productTags: string[] = [];
+  if (productMode === "hide" || productMode === "only") {
+    const pickedProducts = parsePickedItems(form.products, "Product");
+    const pickedCollections = parsePickedItems(form.collections, "Collection");
+    products = pickedProducts ?? [];
+    collections = pickedCollections ?? [];
+    productTags = splitNames(form.productTags);
+    if (pickedProducts === null || pickedCollections === null) {
+      errors.products = "The selection could not be read. Choose the products again.";
+    } else if (products.length + collections.length + productTags.length === 0) {
+      errors.products = "Choose at least one product or collection, or enter a tag.";
+    } else if (products.length > MAX_PICKED || collections.length > MAX_PICKED) {
+      errors.products = `Choose at most ${MAX_PICKED} products and ${MAX_PICKED} collections. For more products, use a collection or a tag.`;
+    }
+    if (productTags.length > MAX_PICKED) {
+      errors.productTags = `Enter at most ${MAX_PICKED} tags.`;
+    } else if (productTags.some((tag) => tag.length > MAX_TAG_LENGTH)) {
+      errors.productTags = `Each tag can be at most ${MAX_TAG_LENGTH} characters.`;
+    }
+  }
+
   const paymentMethodNames = splitNames(form.paymentMethodNames);
   if (paymentMethodNames.length > MAX_NAMES) {
     errors.paymentMethodNames = `Enter at most ${MAX_NAMES} names.`;
@@ -279,10 +422,11 @@ export function validateRuleForm(
   if (
     threshold === null &&
     minimumTotal === null &&
-    countryMode === "all"
+    countryMode === "all" &&
+    productMode === "all"
   ) {
     errors.rules =
-      "Set at least one rule: a maximum, a minimum or a delivery country rule.";
+      "Set at least one rule: a maximum, a minimum, a delivery country rule or a product rule.";
   }
 
   if (Object.keys(errors).length > 0) {
@@ -301,11 +445,49 @@ export function validateRuleForm(
     config.countryMode = countryMode;
     config.countryCodes = countryCodes;
   }
-  return { ok: true, config };
+
+  let labels: RuleLabels | null = null;
+  if (productMode === "hide" || productMode === "only") {
+    config.productMode = productMode;
+    config.productIds = products.map(({ id }) => id);
+    config.collectionIds = collections.map(({ id }) => id);
+    config.productTags = productTags;
+    labels = Object.fromEntries(
+      [...products, ...collections].map(({ id, title }) => [id, title]),
+    );
+  }
+
+  if (new TextEncoder().encode(JSON.stringify(config)).length > MAX_CONFIG_BYTES) {
+    return {
+      ok: false,
+      errors: {
+        rules:
+          "This customization is too large to run at checkout. Use a collection or a tag instead of many single products.",
+      },
+    };
+  }
+
+  return { ok: true, config, labels };
 }
 
 function formatAmount(amount: number, currencyCode: string): string {
   return `${amount.toLocaleString("en-US")} ${currencyCode}`.trim();
+}
+
+function count(items: string[], singular: string, plural: string): string[] {
+  if (items.length === 0) {
+    return [];
+  }
+  return [`${items.length} ${items.length === 1 ? singular : plural}`];
+}
+
+// "2 products, 1 collection, tag fragile"
+function describeProducts(config: RuleConfig): string {
+  return [
+    ...count(config.productIds, "product", "products"),
+    ...count(config.collectionIds, "collection", "collections"),
+    ...config.productTags.map((tag) => `tag ${tag}`),
+  ].join(", ");
 }
 
 // One line for the home list, e.g.
@@ -328,6 +510,11 @@ export function summarizeRule(
     parts.push(`in ${config.countryCodes.join(", ")}`);
   } else if (config.countryMode === "only") {
     parts.push(`outside ${config.countryCodes.join(", ")}`);
+  }
+  if (config.productMode === "hide") {
+    parts.push(`if the cart contains any of: ${describeProducts(config)}`);
+  } else if (config.productMode === "only") {
+    parts.push(`unless the cart contains only: ${describeProducts(config)}`);
   }
   return `Hides COD ${parts.join(" · ")}`;
 }

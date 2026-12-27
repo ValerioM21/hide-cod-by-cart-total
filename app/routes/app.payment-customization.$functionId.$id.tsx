@@ -22,10 +22,12 @@ import {
   EMPTY_RULE_FORM,
   listCountryOptions,
   parseRuleConfig,
+  parseRuleLabels,
+  RULE_LABELS_KEY,
   ruleConfigToForm,
   validateRuleForm,
 } from "../rule-config.server";
-import type { RuleFormErrors } from "../rule-config.server";
+import type { PickedItem, RuleFormErrors } from "../rule-config.server";
 
 // Stable Function handle from shopify.extension.toml. On this API
 // version the input accepts functionHandle only, never functionId.
@@ -79,6 +81,9 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
           metafield(namespace: "$app:payment-customization", key: "function-configuration") {
             value
           }
+          labels: metafield(namespace: "$app:payment-customization", key: "rule-labels") {
+            value
+          }
         }
       }`,
     {
@@ -103,7 +108,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
 
   return {
     title: customization.title ?? "",
-    ...ruleConfigToForm(config),
+    ...ruleConfigToForm(config, parseRuleLabels(customization.labels?.value)),
     currencyCode,
     countryOptions,
   };
@@ -118,13 +123,17 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   const title = field("title").trim();
 
   // --- Server-side validation: client input is not trusted ---
-  // Maximum, minimum and country rule are each optional, but at least
-  // one is required. 0 is a valid amount, never "empty".
+  // Maximum, minimum, country and product rule are each optional, but at
+  // least one is required. 0 is a valid amount, never "empty".
   const validation = validateRuleForm({
     threshold: field("threshold"),
     minimumTotal: field("minimumTotal"),
     countryMode: field("countryMode"),
     countryCodes: field("countryCodes"),
+    productMode: field("productMode"),
+    products: field("products"),
+    collections: field("collections"),
+    productTags: field("productTags"),
     paymentMethodNames: field("paymentMethodNames"),
   });
 
@@ -149,6 +158,14 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
       value: JSON.stringify(validation.config),
     },
   ];
+  if (validation.labels) {
+    metafields.push({
+      namespace: "$app:payment-customization",
+      key: RULE_LABELS_KEY,
+      type: "json",
+      value: JSON.stringify(validation.labels),
+    });
+  }
 
   // --- CREATE: we are on .../new ---
   if (id === "new") {
@@ -231,6 +248,16 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   return Response.json({ ok: true });
 };
 
+// The form keeps the picker's selection as a JSON string, like every
+// other field, so the "unsaved changes" check stays a plain comparison.
+function readItems(json: string): PickedItem[] {
+  try {
+    return JSON.parse(json) as PickedItem[];
+  } catch {
+    return [];
+  }
+}
+
 export default function PaymentCustomization() {
   const loaderData = useLoaderData<typeof loader>();
   const navigation = useNavigation();
@@ -247,6 +274,10 @@ export default function PaymentCustomization() {
   const [minimumTotal, setMinimumTotal] = useState(loaderData.minimumTotal);
   const [countryMode, setCountryMode] = useState(loaderData.countryMode);
   const [countryCodes, setCountryCodes] = useState(loaderData.countryCodes);
+  const [productMode, setProductMode] = useState(loaderData.productMode);
+  const [products, setProducts] = useState(loaderData.products);
+  const [collections, setCollections] = useState(loaderData.collections);
+  const [productTags, setProductTags] = useState(loaderData.productTags);
   const [paymentMethodNames, setPaymentMethodNames] = useState(
     loaderData.paymentMethodNames,
   );
@@ -300,6 +331,58 @@ export default function PaymentCustomization() {
     },
   };
 
+  const pickedItems = [
+    ...readItems(products).map((item) => ({ ...item, type: "product" })),
+    ...readItems(collections).map((item) => ({ ...item, type: "collection" })),
+  ];
+
+  const removePicked = (id: string) => {
+    const without = (json: string) =>
+      JSON.stringify(readItems(json).filter((item) => item.id !== id));
+    setProducts(without);
+    setCollections(without);
+  };
+
+  // Shopify's own picker. It needs read_products, an optional scope: only
+  // merchants who use this rule are asked for it, the first time. Tags
+  // need no permission.
+  const pickItems = async (type: "product" | "collection") => {
+    try {
+      const { granted } = await shopify.scopes.query();
+      if (!granted.includes("read_products")) {
+        const answer = await shopify.scopes.request(["read_products"]);
+        if (answer.result !== "granted-all") {
+          shopify.toast.show("Without access to products you can still use tags");
+          return;
+        }
+      }
+      const current = readItems(type === "product" ? products : collections);
+      const selection = await shopify.resourcePicker({
+        type,
+        action: "select",
+        multiple: 100,
+        selectionIds: current.map(({ id }) => ({ id })),
+        ...(type === "product" ? { filter: { variants: false } } : {}),
+      });
+      if (!selection) {
+        return; // Closed without confirming.
+      }
+      const picked = JSON.stringify(
+        selection.map(({ id, title }): PickedItem => ({ id, title })),
+      );
+      if (type === "product") {
+        setProducts(picked);
+      } else {
+        setCollections(picked);
+      }
+    } catch (error) {
+      console.warn("[picker] failed", error);
+      shopify.toast.show("Couldn't open the list. Please try again.", {
+        isError: true,
+      });
+    }
+  };
+
   const isSaving =
     navigation.state === "submitting" || navigation.state === "loading";
 
@@ -309,6 +392,10 @@ export default function PaymentCustomization() {
     minimumTotal !== loaderData.minimumTotal ||
     countryMode !== loaderData.countryMode ||
     countryCodes !== loaderData.countryCodes ||
+    productMode !== loaderData.productMode ||
+    products !== loaderData.products ||
+    collections !== loaderData.collections ||
+    productTags !== loaderData.productTags ||
     paymentMethodNames !== loaderData.paymentMethodNames;
 
   // Loaders revalidate after a save: realign local state with the
@@ -319,6 +406,10 @@ export default function PaymentCustomization() {
     setMinimumTotal(loaderData.minimumTotal);
     setCountryMode(loaderData.countryMode);
     setCountryCodes(loaderData.countryCodes);
+    setProductMode(loaderData.productMode);
+    setProducts(loaderData.products);
+    setCollections(loaderData.collections);
+    setProductTags(loaderData.productTags);
     setPaymentMethodNames(loaderData.paymentMethodNames);
   }, [loaderData]);
 
@@ -384,6 +475,10 @@ export default function PaymentCustomization() {
         minimumTotal,
         countryMode,
         countryCodes,
+        productMode,
+        products,
+        collections,
+        productTags,
         paymentMethodNames,
       },
       { method: "POST" },
@@ -396,6 +491,10 @@ export default function PaymentCustomization() {
     setMinimumTotal(loaderData.minimumTotal);
     setCountryMode(loaderData.countryMode);
     setCountryCodes(loaderData.countryCodes);
+    setProductMode(loaderData.productMode);
+    setProducts(loaderData.products);
+    setCollections(loaderData.collections);
+    setProductTags(loaderData.productTags);
     setPaymentMethodNames(loaderData.paymentMethodNames);
     shopify.saveBar.hide(saveBarId);
   };
@@ -512,6 +611,65 @@ export default function PaymentCustomization() {
                   {countryLabel(code)}
                 </s-clickable-chip>
               ))}
+            </s-stack>
+          )}
+
+          <s-select
+            label="Products"
+            details="Choose products, collections or product tags. A product counts as listed if it matches any of them."
+            value={productMode}
+            error={fieldErrors.productMode}
+            onChange={(event) => setProductMode(event.currentTarget.value)}
+          >
+            <s-option value="all">All products (no product rule)</s-option>
+            <s-option value="hide">
+              Hide Cash on Delivery if the cart contains a listed product
+            </s-option>
+            <s-option value="only">
+              Offer Cash on Delivery only if every product is listed
+            </s-option>
+          </s-select>
+
+          {productMode !== "all" && (
+            <s-stack direction="block" gap="base">
+              {fieldErrors.products && (
+                <s-banner tone="critical" heading="Couldn't save">
+                  <s-paragraph>{fieldErrors.products}</s-paragraph>
+                </s-banner>
+              )}
+              <s-stack direction="inline" gap="small-200">
+                <s-button onClick={() => pickItems("product")}>
+                  Choose products
+                </s-button>
+                <s-button onClick={() => pickItems("collection")}>
+                  Choose collections
+                </s-button>
+              </s-stack>
+              {pickedItems.length > 0 && (
+                <s-stack direction="inline" gap="small-200">
+                  {pickedItems.map(({ id, title, type }) => {
+                    const label =
+                      type === "collection" ? `${title} (collection)` : title;
+                    return (
+                      <s-clickable-chip
+                        key={id}
+                        removable
+                        accessibilityLabel={`Remove ${label}`}
+                        onRemove={() => removePicked(id)}
+                      >
+                        {label}
+                      </s-clickable-chip>
+                    );
+                  })}
+                </s-stack>
+              )}
+              <s-text-field
+                label="Product tags"
+                details="Separate tags with commas, e.g. fragile, made-to-order."
+                value={productTags}
+                error={fieldErrors.productTags}
+                onInput={(event) => setProductTags(event.currentTarget.value)}
+              />
             </s-stack>
           )}
 

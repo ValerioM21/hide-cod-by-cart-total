@@ -16,6 +16,15 @@ type Entry = {
 const ENTRIES: Entry[] = [
   {
     date: "December 27, 2026",
+    title: "Rules by product, collection or tag",
+    changes: [
+      "Hide Cash on Delivery when the cart contains certain products, or offer it only when every product in the cart is on your list.",
+      "Choose single products, whole collections, or product tags. Products and collections need permission to read your products: the app asks for it the first time you choose them. Tags need no permission.",
+      "The product rule works together with the maximum, the minimum and the country rule. Existing customizations keep working exactly as before.",
+    ],
+  },
+  {
+    date: "December 27, 2026",
     title: "Choose countries by name",
     changes: [
       "Pick the delivery countries from a menu with their full names, instead of typing two-letter codes.",
