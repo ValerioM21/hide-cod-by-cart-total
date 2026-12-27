@@ -28,6 +28,11 @@
         ]
       },
       "presentmentCurrencyRate": "1.0",
+      "shop": {
+        "localTime": {
+          "date": "2026-12-27"
+        }
+      },
       "paymentMethods": [
         {
           "id": "gid://shopify/PaymentCustomizationPaymentMethod/0",
@@ -41,7 +46,8 @@
       "paymentCustomization": {
         "metafield": {
           "value": "{\"threshold\": 50000, \"countryMode\": \"only\", \"countryCodes\": [\"HU\"]}"
-        }
+        },
+        "zipRule": null
       }
     },
     "output": {

@@ -23,16 +23,25 @@ query CartPaymentMethodsTransformRunInput(
     deliveryGroups {
       deliveryAddress {
         countryCode
+        zip
       }
     }
   }
   presentmentCurrencyRate
+  shop {
+    localTime {
+      date
+    }
+  }
   paymentMethods {
     id
     name
   }
   paymentCustomization {
     metafield(namespace: "$app:payment-customization", key: "function-configuration") {
+      value
+    }
+    zipRule: metafield(namespace: "$app:payment-customization", key: "zip-rule") {
       value
     }
   }

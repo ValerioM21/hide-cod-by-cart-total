@@ -4,7 +4,8 @@
     "target": "cart.payment-methods.transform.run",
     "input": {
       "paymentCustomization": {
-        "metafield": null
+        "metafield": null,
+        "zipRule": null
       }
     },
     "output": {

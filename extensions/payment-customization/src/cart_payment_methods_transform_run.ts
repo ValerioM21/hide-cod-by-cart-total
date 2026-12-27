@@ -95,8 +95,18 @@ function isCashOnDelivery(name: string, extraNames: string[]): boolean {
 // the app ({ threshold } or { threshold, paymentMethodNames }) keep
 // working exactly as before. A missing or invalid field switches its
 // own rule off: a broken rule never hides COD.
+//
+// The postal code rule (Pro plan) lives in its own metafield, "zip-rule":
+//   { zipMode, zipCodes, zipUntil? }
+// so the free rules above never depend on it, and it has the whole
+// 10,000 bytes for itself (above that Shopify passes null).
 type CountryMode = "hide" | "only";
 type ProductMode = "hide" | "only";
+
+type ZipRule = {
+  mode: "hide" | "only";
+  codes: string; // "110001 4000*": sorted, one space between codes
+};
 
 type Configuration = {
   maximum: number | null; // "threshold": hide COD above this total
@@ -105,6 +115,7 @@ type Configuration = {
   countryCodes: string[]; // ISO 3166-1 alpha-2, upper case
   productMode: ProductMode | null; // null = no product rule
   productIds: string[]; // gid://shopify/Product/...
+  zipRule: ZipRule | null;
   paymentMethodNames: string[];
 };
 
@@ -139,6 +150,46 @@ function readStrings(value: unknown): string[] {
         (item): item is string => typeof item === "string" && item !== ""
       )
     : [];
+}
+
+// zipCodes is written by the admin already normalized and sorted, as one
+// string: it takes less room than a JSON list and is faster to read.
+// zipUntil is the last paid day, set only when the Pro plan is ending or
+// has ended. After that day this rule is off and the others go on.
+function readZipRule(input: CartPaymentMethodsTransformRunInput): ZipRule | null {
+  const raw = input.paymentCustomization.zipRule?.value;
+
+  if (!raw) {
+    return null;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  if (typeof parsed !== "object" || parsed === null) {
+    return null;
+  }
+
+  const { zipMode, zipCodes, zipUntil } = parsed as Record<string, unknown>;
+
+  if (
+    (zipMode !== "hide" && zipMode !== "only") ||
+    typeof zipCodes !== "string" ||
+    zipCodes.trim() === ""
+  ) {
+    return null;
+  }
+
+  // Both are YYYY-MM-DD, so comparing the text compares the dates.
+  if (typeof zipUntil === "string" && input.shop.localTime.date > zipUntil) {
+    return null;
+  }
+
+  return { mode: zipMode, codes: zipCodes };
 }
 
 // Returns null when no rule is usable. The caller treats null as
@@ -190,11 +241,14 @@ function readConfiguration(
       ? record.productMode
       : null;
 
+  const zipRule = readZipRule(input);
+
   if (
     maximum === null &&
     minimum === null &&
     countryMode === null &&
-    productMode === null
+    productMode === null &&
+    zipRule === null
   ) {
     return null;
   }
@@ -213,6 +267,7 @@ function readConfiguration(
     countryCodes,
     productMode,
     productIds,
+    zipRule,
     paymentMethodNames,
   };
 }
@@ -286,6 +341,90 @@ function countryRuleHidesCod(
   });
 }
 
+// Same rule as normalizeZip in app/postal-codes.ts: "110 001" -> "110001",
+// "sw1a-1aa" -> "SW1A1AA", US ZIP+4 "10001-1234" -> "10001".
+function normalizeZip(value: string): string {
+  return value
+    .trim()
+    .replace(/^(\d{5})-\d{4}$/, "$1")
+    .replace(/[\s-]+/g, "")
+    .toUpperCase();
+}
+
+// No postal code is longer. It also caps the work done below when a buyer
+// types a very long text in that field.
+const MAX_ZIP_LENGTH = 10;
+
+// Binary search on the sorted text, about ten short comparisons for 1,400
+// codes. Scanning the whole text once per prefix length cost 11.6M
+// instructions on a full list, over the 11M limit; this costs 2M.
+function hasCode(codes: string, code: string): boolean {
+  let from = 0; // start of the first code still possible
+  let to = codes.length; // end of the last one
+  while (from < to) {
+    const start = codes.lastIndexOf(" ", (from + to) >> 1) + 1;
+    const space = codes.indexOf(" ", start);
+    const end = space === -1 ? codes.length : space;
+    const found = codes.slice(start, end);
+    if (found === code) {
+      return true;
+    }
+    if (found < code) {
+      from = end + 1;
+    } else {
+      to = start - 1;
+    }
+  }
+  return false;
+}
+
+// Listed as it is ("110001") or through a prefix ("1100*").
+function isListedZip(zip: string, codes: string): boolean {
+  if (hasCode(codes, zip)) {
+    return true;
+  }
+  if (!codes.includes("*")) {
+    return false;
+  }
+  for (let length = 1; length <= zip.length; length++) {
+    if (hasCode(codes, `${zip.slice(0, length)}*`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// "hide": COD is hidden if a delivery group ships to a listed code.
+// "only": COD is hidden if a delivery group ships to any other code.
+function zipRuleHidesCod(
+  input: CartPaymentMethodsTransformRunInput,
+  configuration: Configuration
+): boolean {
+  const rule = configuration.zipRule;
+
+  if (rule === null) {
+    return false;
+  }
+
+  const groups = input.cart.deliveryGroups ?? [];
+
+  return groups.some((group) => {
+    const zip = normalizeZip(group.deliveryAddress?.zip ?? "").slice(
+      0,
+      MAX_ZIP_LENGTH + 1
+    );
+
+    // No address yet, or a country without postal codes: this rule cannot
+    // decide, so it hides nothing.
+    if (zip === "") {
+      return false;
+    }
+
+    const listed = isListedZip(zip, rule.codes);
+    return rule.mode === "hide" ? listed : !listed;
+  });
+}
+
 // "hide": COD is hidden if at least one product in the cart is listed.
 // "only": COD is hidden if at least one product in the cart is not.
 // Listed = chosen one by one, or in a chosen collection, or with a
@@ -326,7 +465,8 @@ export function cartPaymentMethodsTransformRun(
   const hideCod =
     amountRuleHidesCod(input, configuration) ||
     countryRuleHidesCod(input, configuration) ||
-    productRuleHidesCod(input, configuration);
+    productRuleHidesCod(input, configuration) ||
+    zipRuleHidesCod(input, configuration);
 
   if (!hideCod) {
     return NO_CHANGES;
