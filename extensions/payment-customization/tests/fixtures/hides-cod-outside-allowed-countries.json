@@ -9,6 +9,18 @@
             "amount": "20000.0"
           }
         },
+        "lines": [
+          {
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "product": {
+                "id": "gid://shopify/Product/1",
+                "inAnyCollection": false,
+                "hasAnyTag": false
+              }
+            }
+          }
+        ],
         "deliveryGroups": [
           {
             "deliveryAddress": {

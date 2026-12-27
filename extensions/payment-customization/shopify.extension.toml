@@ -12,6 +12,13 @@ description = "t:description"
   input_query = "src/cart_payment_methods_transform_run.graphql"
   export = "cart-payment-methods-transform-run"
 
+  # Values of the input query variables ($productTags, $collectionIds):
+  # top-level keys of the same metafield that holds the rule. Rules saved
+  # without those keys pass null, which is why the variables are nullable.
+  [extensions.input.variables]
+  namespace = "$app:payment-customization"
+  key = "function-configuration"
+
   [extensions.build]
   command = ""
   path = "dist/function.wasm"

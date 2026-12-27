@@ -87,18 +87,24 @@ function isCashOnDelivery(name: string, extraNames: string[]): boolean {
 }
 
 // Shape of the JSON stored in the configuration metafield:
-//   { threshold?, minimumTotal?, paymentMethodNames?, countryMode?, countryCodes? }
+//   { threshold?, minimumTotal?, paymentMethodNames?, countryMode?, countryCodes?,
+//     productMode?, productIds?, collectionIds?, productTags? }
+// collectionIds and productTags are also the input query variables, so
+// Shopify answers inAnyCollection / hasAnyTag for each cart line.
 // Every field is optional, so configurations saved by older versions of
 // the app ({ threshold } or { threshold, paymentMethodNames }) keep
 // working exactly as before. A missing or invalid field switches its
 // own rule off: a broken rule never hides COD.
 type CountryMode = "hide" | "only";
+type ProductMode = "hide" | "only";
 
 type Configuration = {
   maximum: number | null; // "threshold": hide COD above this total
   minimum: number | null; // "minimumTotal": hide COD below this total
   countryMode: CountryMode | null; // null = no country rule
   countryCodes: string[]; // ISO 3166-1 alpha-2, upper case
+  productMode: ProductMode | null; // null = no product rule
+  productIds: string[]; // gid://shopify/Product/...
   paymentMethodNames: string[];
 };
 
@@ -125,6 +131,14 @@ function readCountryCodes(value: unknown): string[] {
     }
   }
   return codes;
+}
+
+function readStrings(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (item): item is string => typeof item === "string" && item !== ""
+      )
+    : [];
 }
 
 // Returns null when no rule is usable. The caller treats null as
@@ -165,7 +179,23 @@ function readConfiguration(
       ? record.countryMode
       : null;
 
-  if (maximum === null && minimum === null && countryMode === null) {
+  // Same for products: a mode with nothing selected is ignored, or
+  // "only" would hide COD on every cart.
+  const productIds = readStrings(record.productIds);
+  const productMode: ProductMode | null =
+    (record.productMode === "hide" || record.productMode === "only") &&
+    (productIds.length > 0 ||
+      readStrings(record.collectionIds).length > 0 ||
+      readStrings(record.productTags).length > 0)
+      ? record.productMode
+      : null;
+
+  if (
+    maximum === null &&
+    minimum === null &&
+    countryMode === null &&
+    productMode === null
+  ) {
     return null;
   }
 
@@ -176,7 +206,15 @@ function readConfiguration(
       )
     : [];
 
-  return { maximum, minimum, countryMode, countryCodes, paymentMethodNames };
+  return {
+    maximum,
+    minimum,
+    countryMode,
+    countryCodes,
+    productMode,
+    productIds,
+    paymentMethodNames,
+  };
 }
 
 // The merchant enters amounts in the store currency, but the cart
@@ -248,6 +286,33 @@ function countryRuleHidesCod(
   });
 }
 
+// "hide": COD is hidden if at least one product in the cart is listed.
+// "only": COD is hidden if at least one product in the cart is not.
+// Listed = chosen one by one, or in a chosen collection, or with a
+// chosen tag. Lines that are not store products (custom items of a
+// draft order) are never listed.
+function productRuleHidesCod(
+  input: CartPaymentMethodsTransformRunInput,
+  configuration: Configuration
+): boolean {
+  const mode = configuration.productMode;
+
+  if (mode === null) {
+    return false;
+  }
+
+  const productIds = new Set(configuration.productIds);
+
+  return input.cart.lines.some(({ merchandise }) => {
+    const listed =
+      merchandise.__typename === "ProductVariant" &&
+      (productIds.has(merchandise.product.id) ||
+        merchandise.product.inAnyCollection ||
+        merchandise.product.hasAnyTag);
+    return mode === "hide" ? listed : !listed;
+  });
+}
+
 export function cartPaymentMethodsTransformRun(
   input: CartPaymentMethodsTransformRunInput
 ): CartPaymentMethodsTransformRunResult {
@@ -260,7 +325,8 @@ export function cartPaymentMethodsTransformRun(
   // Rules combine with OR: COD is hidden as soon as one rule says so.
   const hideCod =
     amountRuleHidesCod(input, configuration) ||
-    countryRuleHidesCod(input, configuration);
+    countryRuleHidesCod(input, configuration) ||
+    productRuleHidesCod(input, configuration);
 
   if (!hideCod) {
     return NO_CHANGES;

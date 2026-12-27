@@ -1,8 +1,23 @@
-query CartPaymentMethodsTransformRunInput {
+query CartPaymentMethodsTransformRunInput(
+  $productTags: [String!]
+  $collectionIds: [ID!]
+) {
   cart {
     cost {
       totalAmount {
         amount
+      }
+    }
+    lines {
+      merchandise {
+        __typename
+        ... on ProductVariant {
+          product {
+            id
+            inAnyCollection(ids: $collectionIds)
+            hasAnyTag(tags: $productTags)
+          }
+        }
       }
     }
     deliveryGroups {
