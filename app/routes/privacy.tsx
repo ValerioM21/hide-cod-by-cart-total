@@ -3,7 +3,8 @@ export const meta = () => [
   { name: "robots", content: "noindex" },
 ];
 
-const UPDATED = "December 27, 2026";
+// Set this to the day the postal code rule is released.
+const UPDATED = "January 2027";
 
 const styles = {
   main: {
@@ -40,9 +41,9 @@ export default function Privacy() {
         The App hides the Cash on Delivery payment method at checkout according
         to rules chosen by the merchant: when the cart total is above a maximum
         or below a minimum, and, if the merchant sets it, depending on the
-        country the order is delivered to or on the products in the cart. It
-        does this with a Shopify Function
-        that runs inside Shopify's own checkout.
+        country or postal code the order is delivered to or on the products in
+        the cart. It does this with a Shopify Function that runs inside
+        Shopify's own checkout.
       </p>
 
       <h2 style={styles.h2}>What the App stores</h2>
@@ -60,8 +61,8 @@ export default function Privacy() {
         </li>
       </ul>
       <p>
-        The rules configured by the merchant (amounts, countries, chosen
-        products, collections and product tags, and payment method names) are
+        The rules configured by the merchant (amounts, countries, postal codes,
+        chosen products, collections and product tags, and payment method names) are
         not stored by the App. They are saved as metafields on the merchant's
         own store, on Shopify's infrastructure.
       </p>
@@ -70,6 +71,13 @@ export default function Privacy() {
         for permission to read the store's products. The permission is optional,
         is requested only when this feature is used, and is used only to let the
         merchant choose them.
+      </p>
+
+      <p>
+        The postal code rule is part of a paid plan. Shopify handles the plan,
+        the charges and the payment. The App only asks Shopify which plan the
+        store is on, does not store the answer, and never receives payment
+        details.
       </p>
 
       <h2 style={styles.h2}>Server logs</h2>
@@ -102,17 +110,19 @@ export default function Privacy() {
       <p>
         The App does not collect, store, or transmit any personal data about
         customers or about the merchant's staff. It does not access customer
-        names, email addresses, phone numbers, street addresses, postal codes,
-        payment details, or order history.
+        names, email addresses, phone numbers, street addresses, payment
+        details, or order history.
       </p>
       <p>
         When a buyer reaches checkout, the Shopify Function reads the cart
-        total, the country of the delivery address (a two-letter code such as
-        "HU", nothing else from the address) and which products are in the cart
+        total, the country and the postal code of the delivery address (nothing
+        else from the address) and which products are in the cart
         (their ID and whether they belong to the collections or have the tags
         chosen by the merchant) in order to decide whether Cash on Delivery
-        should be shown. These values are evaluated by Shopify at that
-        moment and are never sent to, logged by, or retained by the App.
+        should be shown. The postal code is used only to check whether it is in
+        the list written by the merchant; without that list it is ignored. These
+        values are evaluated on Shopify's servers at that moment and are never
+        sent to, logged by, or retained by the App.
       </p>
 
       <h2 style={styles.h2}>Where data is stored</h2>

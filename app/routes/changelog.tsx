@@ -15,6 +15,16 @@ type Entry = {
 
 const ENTRIES: Entry[] = [
   {
+    // Set this to the day of the release.
+    date: "January 2027",
+    title: "Pro plan: rules by postal code",
+    changes: [
+      "Hide Cash on Delivery in the postal codes (PIN codes, ZIP codes) you choose, or offer it only there.",
+      "Cover a whole area with a prefix: 1100* means every code that starts with 1100. Paste a list or add it from a CSV file.",
+      "Everything that was free stays free: maximum, minimum, country, product, collection and tag rules. If the Pro plan ends, only the postal code rule switches off.",
+    ],
+  },
+  {
     date: "December 27, 2026",
     title: "Rules by product, collection or tag",
     changes: [
