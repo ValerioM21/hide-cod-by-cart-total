@@ -28,6 +28,8 @@ type Admin = {
 
 const PARTNER_API_VERSION = "2026-10";
 const TIMEOUT_MS = 4_000;
+// Right after a plan change Shopify can take longer than that to answer.
+export const PLAN_CHANGE_TIMEOUT_MS = 10_000;
 
 // A day already gone: the rule is off, the list stays saved.
 const ENDED = "1970-01-01";
@@ -66,7 +68,10 @@ export function planFromSubscription(
   return { status: "pro", until: ending && end ? end.slice(0, 10) : null };
 }
 
-export async function readPlan(admin: Admin): Promise<Plan> {
+export async function readPlan(
+  admin: Admin,
+  timeoutMs = TIMEOUT_MS,
+): Promise<Plan> {
   // eslint-disable-next-line no-undef
   const env = process.env;
   const partnerId = env.SHOPIFY_PARTNER_ID;
@@ -116,7 +121,7 @@ export async function readPlan(admin: Admin): Promise<Plan> {
             shopId: ids.shop.id,
           },
         }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       },
     );
     const { data, errors } = await response.json();

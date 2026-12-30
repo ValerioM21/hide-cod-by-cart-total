@@ -1,6 +1,10 @@
 import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
-import { readPlan, syncZipRules } from "../plan.server";
+import {
+  PLAN_CHANGE_TIMEOUT_MS,
+  readPlan,
+  syncZipRules,
+} from "../plan.server";
 
 // app_subscriptions/update: a plan was chosen, changed or cancelled. The
 // message is only a signal, its content can be out of date: the plan is
@@ -15,7 +19,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return new Response();
   }
 
-  const plan = await readPlan(admin);
+  const plan = await readPlan(admin, PLAN_CHANGE_TIMEOUT_MS);
   const response = await admin.graphql(
     `#graphql
       query listZipRules {

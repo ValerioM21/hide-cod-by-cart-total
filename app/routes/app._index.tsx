@@ -7,7 +7,12 @@ import { Link, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { parseRuleConfig, parseZipRule, summarizeRule } from "../rule-config.server";
-import { plansUrl, readPlan, syncZipRules } from "../plan.server";
+import {
+  PLAN_CHANGE_TIMEOUT_MS,
+  plansUrl,
+  readPlan,
+  syncZipRules,
+} from "../plan.server";
 
 // The :functionId route segment is pass-through: the edit loader never
 // looks it up. Links must use this literal handle, not the
@@ -47,7 +52,12 @@ type CustomizationRow = {
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
-  const planPromise = readPlan(admin);
+  // Shopify adds charge_id when it sends the merchant back from the plan page.
+  const planChanged = new URL(request.url).searchParams.has("charge_id");
+  const planPromise = readPlan(
+    admin,
+    planChanged ? PLAN_CHANGE_TIMEOUT_MS : undefined,
+  );
 
   // No pagination: a store has a handful of payment customizations at
   // most. The $app: namespace resolves because we query as the app.
@@ -271,6 +281,15 @@ export default function Index() {
               See plans
             </s-button>
           </s-stack>
+        </s-section>
+      )}
+
+      {plan.status === "unknown" && (
+        <s-section heading="Pro plan">
+          <s-paragraph>
+            Your plan could not be checked right now. Reload the page to try
+            again. Your rules have not changed.
+          </s-paragraph>
         </s-section>
       )}
 
