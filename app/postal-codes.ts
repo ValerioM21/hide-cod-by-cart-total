@@ -55,6 +55,15 @@ export function parseZipCodes(text: string): ZipList {
   return { codes: [...codes], invalid: [...invalid] };
 }
 
+// Numeric codes with fewer digits than the longest one in the list, such as
+// 7100 next to 20121: often 07100 after Excel removed the zero. They are only
+// pointed out, never corrected, because 7100 is a real code elsewhere.
+export function findShortCodes(codes: string[]): string[] {
+  const numeric = codes.filter((code) => /^\d+$/.test(code));
+  const longest = numeric.reduce((max, code) => Math.max(max, code.length), 0);
+  return numeric.filter((code) => code.length < longest);
+}
+
 // Sorted by character code, the order the Function's search relies on:
 // no localeCompare here.
 export function joinZipCodes(codes: string[]): string {

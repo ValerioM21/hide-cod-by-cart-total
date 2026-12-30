@@ -31,7 +31,12 @@ import {
 } from "../rule-config.server";
 import type { PickedItem, RuleFormErrors } from "../rule-config.server";
 import { applyPlan, plansUrl, readPlan } from "../plan.server";
-import { describeInvalid, parseZipCodes, readZipCsv } from "../postal-codes";
+import {
+  describeInvalid,
+  findShortCodes,
+  parseZipCodes,
+  readZipCsv,
+} from "../postal-codes";
 
 // Stable Function handle from shopify.extension.toml. On this API
 // version the input accepts functionHandle only, never functionId.
@@ -456,6 +461,7 @@ export default function PaymentCustomization() {
   const hasSavedZipRule = loaderData.zipMode !== "all";
   const zipList = useMemo(() => parseZipCodes(zipCodes), [zipCodes]);
   const prefixes = zipList.codes.filter((code) => code.endsWith("*")).length;
+  const shortCodes = useMemo(() => findShortCodes(zipList.codes), [zipList]);
 
   // Adds the codes of a CSV file to the ones already in the field. The file
   // is read in the browser and never uploaded.
@@ -848,7 +854,7 @@ export default function PaymentCustomization() {
               <s-stack direction="block" gap="base">
                 <s-text-area
                   label="Postal code list"
-                  details="Separate codes with commas or new lines. Use a prefix for a whole area: 1100* covers every code that starts with 1100. About 1,400 six-digit codes fit."
+                  details="Separate codes with commas or new lines. Use a prefix for a whole area: 1100* covers every code that starts with 1100. Keep the zeros at the start: 00184, not 184. Excel may remove them. About 1,400 six-digit codes fit."
                   rows={8}
                   value={zipCodes}
                   error={fieldErrors.zipCodes}
@@ -859,6 +865,13 @@ export default function PaymentCustomization() {
                   {zipList.invalid.length > 0 &&
                     ` Not valid: ${zipList.invalid.length} (${describeInvalid(zipList.invalid)}).`}
                 </s-paragraph>
+                {shortCodes.length > 0 && (
+                  <s-banner tone="warning" heading="Some codes may be missing a zero">
+                    <s-paragraph>
+                      {`Fewer digits than the others: ${shortCodes.length} (${describeInvalid(shortCodes)}). If these codes start with 0, add it back: Excel often removes it. If they are correct, ignore this message.`}
+                    </s-paragraph>
+                  </s-banner>
+                )}
                 <s-drop-zone
                   label="Add from a CSV file"
                   accept=".csv,.txt"

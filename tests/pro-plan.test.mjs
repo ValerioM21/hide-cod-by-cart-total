@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import {
+  findShortCodes,
   joinZipCodes,
   MAX_ZIP_LIST_LENGTH,
   parseZipCodes,
@@ -74,6 +75,23 @@ test("ignores spaces, hyphens and case; drops duplicates", () => {
 
 test("complete numbers separated only by spaces are separate codes", () => {
   assert.deepEqual(parseZipCodes("00100 00184 4000*").codes, ["00100", "00184", "4000*"]);
+});
+
+test("zeros at the start are kept, from the form to the checkout", () => {
+  const form = { zipMode: "hide", zipCodes: "00184, 07100, 09*" };
+  assert.equal(hidesCod({ form, zip: "00184" }), true);
+  assert.equal(hidesCod({ form, zip: "07100" }), true);
+  assert.equal(hidesCod({ form, zip: "09124" }), true);
+  assert.equal(hidesCod({ form, zip: "00185" }), false);
+});
+
+test("points out the codes that may have lost their zeros", () => {
+  const { codes } = readZipCsv("CAP\r\n184\r\n7100\r\n20121\r\n");
+  assert.deepEqual(findShortCodes(codes), ["184", "7100"]);
+  assert.deepEqual(findShortCodes(["00184", "07100", "20121"]), []);
+  // Prefixes and codes with letters have no fixed length to compare.
+  assert.deepEqual(findShortCodes(["110001", "11*", "SW1A1AA"]), []);
+  assert.deepEqual(findShortCodes([]), []);
 });
 
 test("refuses what is not a postal code, ranges included", () => {
