@@ -15,8 +15,7 @@ type Entry = {
 
 const ENTRIES: Entry[] = [
   {
-    // Set this to the day of the release.
-    date: "January 2027",
+    date: "December 30, 2026",
     title: "Pro plan: rules by postal code",
     changes: [
       "Hide Cash on Delivery in the postal codes (PIN codes, ZIP codes) you choose, or offer it only there.",
