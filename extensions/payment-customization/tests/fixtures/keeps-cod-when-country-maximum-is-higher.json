@@ -1,0 +1,63 @@
+{
+  "payload": {
+    "export": "cart-payment-methods-transform-run",
+    "target": "cart.payment-methods.transform.run",
+    "input": {
+      "cart": {
+        "cost": {
+          "totalAmount": {
+            "amount": "300.0"
+          }
+        },
+        "lines": [
+          {
+            "merchandise": {
+              "__typename": "ProductVariant",
+              "product": {
+                "id": "gid://shopify/Product/1",
+                "inAnyCollection": false,
+                "hasAnyTag": false
+              }
+            }
+          }
+        ],
+        "deliveryGroups": [
+          {
+            "deliveryAddress": {
+              "countryCode": "HU",
+              "zip": "1011"
+            }
+          }
+        ]
+      },
+      "presentmentCurrencyRate": "1.0",
+      "shop": {
+        "localTime": {
+          "date": "2026-12-30"
+        }
+      },
+      "paymentMethods": [
+        {
+          "id": "gid://shopify/PaymentCustomizationPaymentMethod/0",
+          "name": "Credit card"
+        },
+        {
+          "id": "gid://shopify/PaymentCustomizationPaymentMethod/1",
+          "name": "Cash on Delivery (COD)"
+        }
+      ],
+      "paymentCustomization": {
+        "metafield": {
+          "value": "{\"threshold\": 100, \"paymentMethodNames\": []}"
+        },
+        "zipRule": null,
+        "countryLimits": {
+          "value": "{\"limits\": {\"HU\": {\"max\": 500}, \"RO\": {\"max\": 200, \"min\": 20}}}"
+        }
+      }
+    },
+    "output": {
+      "operations": []
+    }
+  }
+}

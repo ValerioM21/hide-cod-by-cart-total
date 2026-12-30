@@ -60,7 +60,8 @@
         "metafield": {
           "value": "{\"productMode\": \"hide\", \"productIds\": [\"gid://shopify/Product/2\"], \"collectionIds\": [\"gid://shopify/Collection/9\"]}"
         },
-        "zipRule": null
+        "zipRule": null,
+        "countryLimits": null
       }
     },
     "output": {

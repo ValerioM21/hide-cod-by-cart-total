@@ -100,12 +100,22 @@ function isCashOnDelivery(name: string, extraNames: string[]): boolean {
 //   { zipMode, zipCodes, zipUntil? }
 // so the free rules above never depend on it, and it has the whole
 // 10,000 bytes for itself (above that Shopify passes null).
+//
+// So do the limits by country (Pro plan), in "country-limits":
+//   { limits: { HU: { max?, min? }, ... }, until? }
+// A country listed there uses its own maximum and minimum instead of the
+// general ones.
 type CountryMode = "hide" | "only";
 type ProductMode = "hide" | "only";
 
 type ZipRule = {
   mode: "hide" | "only";
   codes: string; // "110001 4000*": sorted, one space between codes
+};
+
+type Limits = {
+  maximum: number | null; // hide COD above this total
+  minimum: number | null; // hide COD below this total
 };
 
 type Configuration = {
@@ -116,6 +126,7 @@ type Configuration = {
   productMode: ProductMode | null; // null = no product rule
   productIds: string[]; // gid://shopify/Product/...
   zipRule: ZipRule | null;
+  countryLimits: Record<string, unknown> | null; // by country code
   paymentMethodNames: string[];
 };
 
@@ -192,6 +203,55 @@ function readZipRule(input: CartPaymentMethodsTransformRunInput): ZipRule | null
   return { mode: zipMode, codes: zipCodes };
 }
 
+// until works like zipUntil. After that day the listed countries go back to
+// the general maximum and minimum. The single countries are read only when
+// needed (ownLimits): reading a hundred of them on every run cost 3M
+// instructions.
+function readCountryLimits(
+  input: CartPaymentMethodsTransformRunInput
+): Record<string, unknown> | null {
+  const raw = input.paymentCustomization.countryLimits?.value;
+
+  if (!raw) {
+    return null;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  if (typeof parsed !== "object" || parsed === null) {
+    return null;
+  }
+
+  const { limits, until } = parsed as Record<string, unknown>;
+
+  if (
+    typeof limits !== "object" ||
+    limits === null ||
+    (typeof until === "string" && input.shop.localTime.date > until)
+  ) {
+    return null;
+  }
+
+  return limits as Record<string, unknown>;
+}
+
+// null = this country has no limits of its own, or they are not readable:
+// the general ones apply.
+function ownLimits(
+  countryLimits: Record<string, unknown>,
+  country: string
+): Limits | null {
+  const value = countryLimits[country] as Record<string, unknown> | undefined;
+  const maximum = readAmount(value?.max);
+  const minimum = readAmount(value?.min);
+  return maximum === null && minimum === null ? null : { maximum, minimum };
+}
+
 // Returns null when no rule is usable. The caller treats null as
 // "do nothing": a misconfigured app must never break a merchant's
 // checkout.
@@ -242,13 +302,15 @@ function readConfiguration(
       : null;
 
   const zipRule = readZipRule(input);
+  const countryLimits = readCountryLimits(input);
 
   if (
     maximum === null &&
     minimum === null &&
     countryMode === null &&
     productMode === null &&
-    zipRule === null
+    zipRule === null &&
+    countryLimits === null
   ) {
     return null;
   }
@@ -268,6 +330,7 @@ function readConfiguration(
     productMode,
     productIds,
     zipRule,
+    countryLimits,
     paymentMethodNames,
   };
 }
@@ -282,13 +345,42 @@ function readCurrencyRate(input: CartPaymentMethodsTransformRunInput): number {
   return Number.isFinite(rate) && rate > 0 ? rate : 1;
 }
 
+// The limits that apply to this cart: for each delivery group those of its
+// country, if it has its own, otherwise the general ones. While no address
+// is known the general limits apply.
+function limitsForCart(
+  input: CartPaymentMethodsTransformRunInput,
+  configuration: Configuration
+): Limits[] {
+  const { countryLimits } = configuration;
+
+  if (countryLimits === null) {
+    return [configuration];
+  }
+
+  const groups = input.cart.deliveryGroups ?? [];
+
+  if (groups.length === 0) {
+    return [configuration];
+  }
+
+  return groups.map((group) => {
+    const country = group.deliveryAddress?.countryCode;
+    return (country && ownLimits(countryLimits, country)) || configuration;
+  });
+}
+
 // Maximum and minimum. Boundaries are kept visible: COD is hidden only
 // strictly above the maximum and strictly below the minimum.
 function amountRuleHidesCod(
   input: CartPaymentMethodsTransformRunInput,
   configuration: Configuration
 ): boolean {
-  if (configuration.maximum === null && configuration.minimum === null) {
+  const limits = limitsForCart(input, configuration).filter(
+    ({ maximum, minimum }) => maximum !== null || minimum !== null
+  );
+
+  if (limits.length === 0) {
     return false;
   }
 
@@ -302,15 +394,11 @@ function amountRuleHidesCod(
 
   const rate = readCurrencyRate(input);
 
-  if (configuration.maximum !== null && total > configuration.maximum * rate) {
-    return true;
-  }
-
-  if (configuration.minimum !== null && total < configuration.minimum * rate) {
-    return true;
-  }
-
-  return false;
+  return limits.some(
+    ({ maximum, minimum }) =>
+      (maximum !== null && total > maximum * rate) ||
+      (minimum !== null && total < minimum * rate)
+  );
 }
 
 // "hide": COD is hidden if a delivery group ships to a listed country.

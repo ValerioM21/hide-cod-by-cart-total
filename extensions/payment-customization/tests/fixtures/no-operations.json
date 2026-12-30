@@ -5,7 +5,8 @@
     "input": {
       "paymentCustomization": {
         "metafield": null,
-        "zipRule": null
+        "zipRule": null,
+        "countryLimits": null
       }
     },
     "output": {

@@ -52,7 +52,8 @@
         },
         "zipRule": {
           "value": "{\"zipMode\": \"hide\", \"zipCodes\": \"110001 400001\"}"
-        }
+        },
+        "countryLimits": null
       }
     },
     "output": {

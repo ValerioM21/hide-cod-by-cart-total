@@ -44,5 +44,8 @@ query CartPaymentMethodsTransformRunInput(
     zipRule: metafield(namespace: "$app:payment-customization", key: "zip-rule") {
       value
     }
+    countryLimits: metafield(namespace: "$app:payment-customization", key: "country-limits") {
+      value
+    }
   }
 }

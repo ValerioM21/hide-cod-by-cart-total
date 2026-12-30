@@ -50,7 +50,8 @@
         "metafield": {
           "value": "{\"minimumTotal\": 5000}"
         },
-        "zipRule": null
+        "zipRule": null,
+        "countryLimits": null
       }
     },
     "output": {

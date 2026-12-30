@@ -50,7 +50,8 @@
         "metafield": {
           "value": "{\"productMode\": \"hide\", \"productTags\": [\"fragile\"]}"
         },
-        "zipRule": null
+        "zipRule": null,
+        "countryLimits": null
       }
     },
     "output": {

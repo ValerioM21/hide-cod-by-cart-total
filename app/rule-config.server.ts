@@ -8,7 +8,8 @@
 // paymentMethodNames }) are read, saved and run exactly as before.
 //
 // The postal code rule (Pro plan) is saved apart, in the "zip-rule"
-// metafield: { zipMode, zipCodes, zipUntil? }.
+// metafield: { zipMode, zipCodes, zipUntil? }. So are the limits by country
+// (Pro plan), in "country-limits": { limits: { HU: { max?, min? } }, until? }.
 
 import {
   describeInvalid,
@@ -36,6 +37,21 @@ export type ZipRule = {
   zipUntil?: string;
 };
 
+export const COUNTRY_LIMITS_KEY = "country-limits";
+export type CountryLimits = {
+  // By country code. A listed country uses these amounts instead of the
+  // general maximum and minimum. A missing one means "no limit".
+  limits: Record<string, { max?: number; min?: number }>;
+  until?: string; // like zipUntil
+};
+
+// One row of the form, amounts as typed.
+export type CountryLimitRow = {
+  country: string;
+  maximum: string;
+  minimum: string;
+};
+
 export type RuleConfig = {
   threshold: number | null; // maximum cart total
   minimumTotal: number | null;
@@ -58,6 +74,7 @@ export type RuleForm = {
   products: string; // JSON: PickedItem[]
   collections: string; // JSON: PickedItem[]
   productTags: string;
+  countryLimits: string; // JSON: CountryLimitRow[]
   zipMode: string;
   zipCodes: string;
   paymentMethodNames: string;
@@ -71,6 +88,7 @@ export type RuleFormErrors = {
   productMode?: string;
   products?: string;
   productTags?: string;
+  countryLimits?: string;
   zipMode?: string;
   zipCodes?: string;
   paymentMethodNames?: string;
@@ -80,6 +98,7 @@ export type RuleFormErrors = {
 export const MAX_NAMES = 20;
 export const MAX_NAME_LENGTH = 100;
 export const MAX_COUNTRY_CODES = 250;
+export const MAX_COUNTRY_LIMITS = 100;
 // Shopify rejects input query variables with more than 100 elements
 // (collections, tags); same cap for products.
 export const MAX_PICKED = 100;
@@ -121,13 +140,17 @@ const NOT_OFFERED = new Set(["AN", "ZZ"]);
 
 export type CountryOption = { code: string; name: string };
 
+const countryNames = new Intl.DisplayNames(["en"], { type: "region" });
+function countryName(code: string): string {
+  return countryNames.of(code) ?? code;
+}
+
 // The countries for the form's menu, by English name. Built on the server
 // and sent by the loader, so server and browser render the same names.
 export function listCountryOptions(): CountryOption[] {
-  const names = new Intl.DisplayNames(["en"], { type: "region" });
   return [...SHOPIFY_COUNTRY_CODES]
     .filter((code) => !NOT_OFFERED.has(code))
-    .map((code) => ({ code, name: names.of(code) ?? code }))
+    .map((code) => ({ code, name: countryName(code) }))
     .sort((a, b) => a.name.localeCompare(b.name, "en"));
 }
 
@@ -140,6 +163,7 @@ export const EMPTY_RULE_FORM: RuleForm = {
   products: "[]",
   collections: "[]",
   productTags: "",
+  countryLimits: "[]",
   zipMode: "all",
   zipCodes: "",
   paymentMethodNames: "",
@@ -269,6 +293,33 @@ export function parseZipRule(rawValue: string | null | undefined): ZipRule | nul
   }
 }
 
+// null = no limits by country: never set, or removed ("{}").
+export function parseCountryLimits(
+  rawValue: string | null | undefined,
+): CountryLimits | null {
+  try {
+    const { limits, until } = JSON.parse(rawValue ?? "") ?? {};
+    const valid: CountryLimits["limits"] = {};
+    for (const [country, value] of Object.entries<
+      { max?: unknown; min?: unknown } | null
+    >(limits ?? {})) {
+      const max = readAmount(value?.max);
+      const min = readAmount(value?.min);
+      if (COUNTRY_CODE.test(country) && (max !== null || min !== null)) {
+        valid[country] = {
+          ...(max === null ? {} : { max }),
+          ...(min === null ? {} : { min }),
+        };
+      }
+    }
+    return Object.keys(valid).length === 0
+      ? null
+      : { limits: valid, ...(typeof until === "string" ? { until } : {}) };
+  } catch {
+    return null;
+  }
+}
+
 // True when at least one rule can hide COD.
 export function hasRule(config: RuleConfig): boolean {
   return (
@@ -283,13 +334,23 @@ export function ruleConfigToForm(
   config: RuleConfig | null,
   labels: RuleLabels = {},
   zipRule: ZipRule | null = null,
+  countryLimits: CountryLimits | null = null,
 ): RuleForm {
-  const zipForm = {
+  const proForm = {
+    countryLimits: JSON.stringify(
+      Object.entries(countryLimits?.limits ?? {}).map(
+        ([country, { max, min }]): CountryLimitRow => ({
+          country,
+          maximum: max === undefined ? "" : String(max),
+          minimum: min === undefined ? "" : String(min),
+        }),
+      ),
+    ),
     zipMode: zipRule?.zipMode ?? "all",
     zipCodes: zipRule?.zipCodes.split(" ").join(", ") ?? "",
   };
   if (config === null) {
-    return { ...EMPTY_RULE_FORM, ...zipForm };
+    return { ...EMPTY_RULE_FORM, ...proForm };
   }
   const withTitles = (ids: string[]): string =>
     JSON.stringify(
@@ -308,7 +369,7 @@ export function ruleConfigToForm(
     products: withTitles(config.productIds),
     collections: withTitles(config.collectionIds),
     productTags: config.productTags.join(", "),
-    ...zipForm,
+    ...proForm,
     paymentMethodNames: config.paymentMethodNames.join(", "),
   };
 }
@@ -381,6 +442,52 @@ function parseAmountField(raw: string): number | null | "invalid" {
   return Number.isFinite(amount) && amount >= 0 ? amount : "invalid";
 }
 
+// The rows of the limits by country, as the form sends them. Returns the
+// first problem as text: it is shown above the rows.
+function parseCountryLimitRows(
+  raw: string,
+): { countryLimits: CountryLimits | null } | { error: string } {
+  const unreadable = {
+    error: "The limits by country could not be read. Reload the page and enter them again.",
+  };
+  let rows: unknown;
+  try {
+    rows = JSON.parse(raw || "[]");
+  } catch {
+    return unreadable;
+  }
+  if (!Array.isArray(rows)) {
+    return unreadable;
+  }
+  if (rows.length > MAX_COUNTRY_LIMITS) {
+    return { error: `Set limits for at most ${MAX_COUNTRY_LIMITS} countries.` };
+  }
+  const limits: CountryLimits["limits"] = {};
+  for (const row of rows) {
+    const country = String(row?.country ?? "");
+    if (!SHOPIFY_COUNTRY_CODES.has(country) || country in limits) {
+      return unreadable;
+    }
+    const max = parseAmountField(String(row.maximum ?? ""));
+    const min = parseAmountField(String(row.minimum ?? ""));
+    const name = countryName(country);
+    if (max === "invalid" || min === "invalid") {
+      return { error: `${name}: enter amounts of 0 or more.` };
+    }
+    if (max === null && min === null) {
+      return { error: `${name}: enter a maximum or a minimum, or remove the country.` };
+    }
+    if (max !== null && min !== null && min >= max) {
+      return { error: `${name}: the minimum must be lower than the maximum.` };
+    }
+    limits[country] = {
+      ...(max === null ? {} : { max }),
+      ...(min === null ? {} : { min }),
+    };
+  }
+  return { countryLimits: rows.length === 0 ? null : { limits } };
+}
+
 // Server-side validation of the form. On success returns the exact JSON
 // object to store in the metafield. Key order keeps a re-saved old rule
 // byte-identical: { threshold, paymentMethodNames }.
@@ -390,6 +497,7 @@ export function validateRuleForm(form: RuleForm):
       config: Record<string, unknown>;
       labels: RuleLabels | null;
       zipRule: ZipRule | null;
+      countryLimits: CountryLimits | null;
     }
   | { ok: false; errors: RuleFormErrors } {
   const errors: RuleFormErrors = {};
@@ -467,6 +575,13 @@ export function validateRuleForm(form: RuleForm):
     }
   }
 
+  const parsedLimits = parseCountryLimitRows(form.countryLimits);
+  if ("error" in parsedLimits) {
+    errors.countryLimits = parsedLimits.error;
+  }
+  const countryLimits =
+    "error" in parsedLimits ? null : parsedLimits.countryLimits;
+
   const zipMode = form.zipMode || "all";
   let zipRule: ZipRule | null = null;
   if (zipMode === "hide" || zipMode === "only") {
@@ -499,7 +614,9 @@ export function validateRuleForm(form: RuleForm):
     minimumTotal === null &&
     countryMode === "all" &&
     productMode === "all" &&
-    zipMode === "all"
+    zipMode === "all" &&
+    countryLimits === null &&
+    !errors.countryLimits
   ) {
     errors.rules =
       "Set at least one rule: a maximum, a minimum, a delivery country rule or a product rule.";
@@ -543,7 +660,7 @@ export function validateRuleForm(form: RuleForm):
     };
   }
 
-  return { ok: true, config, labels, zipRule };
+  return { ok: true, config, labels, zipRule, countryLimits };
 }
 
 function formatAmount(amount: number, currencyCode: string): string {
@@ -572,8 +689,12 @@ export function summarizeRule(
   config: RuleConfig | null,
   currencyCode: string,
   zipRule: ZipRule | null = null,
+  countryLimits: CountryLimits | null = null,
 ): string {
-  if (config === null || (!hasRule(config) && zipRule === null)) {
+  if (
+    config === null ||
+    (!hasRule(config) && zipRule === null && countryLimits === null)
+  ) {
     return "Not configured";
   }
   const parts: string[] = [];
@@ -582,6 +703,15 @@ export function summarizeRule(
   }
   if (config.minimumTotal !== null) {
     parts.push(`below ${formatAmount(config.minimumTotal, currencyCode)}`);
+  }
+  for (const [country, { max, min }] of Object.entries(
+    countryLimits?.limits ?? {},
+  )) {
+    const amounts = [
+      ...(max === undefined ? [] : [`above ${formatAmount(max, currencyCode)}`]),
+      ...(min === undefined ? [] : [`below ${formatAmount(min, currencyCode)}`]),
+    ];
+    parts.push(`${amounts.join(" or ")} in ${country}`);
   }
   if (config.countryMode === "hide") {
     parts.push(`in ${config.countryCodes.join(", ")}`);

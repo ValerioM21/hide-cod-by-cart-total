@@ -11,6 +11,8 @@ import {
 } from "../app/postal-codes.ts";
 import {
   EMPTY_RULE_FORM,
+  MAX_COUNTRY_LIMITS,
+  parseCountryLimits,
   parseRuleConfig,
   parseZipRule,
   ruleConfigToForm,
@@ -19,10 +21,11 @@ import {
 } from "../app/rule-config.server.ts";
 import {
   applyPlan,
+  applyPlanToLimits,
   planFromSubscription,
   plansUrl,
   readPlan,
-  syncZipRules,
+  syncProRules,
 } from "../app/plan.server.ts";
 import { cartPaymentMethodsTransformRun } from "../extensions/payment-customization/src/cart_payment_methods_transform_run.ts";
 
@@ -30,7 +33,15 @@ const PRO = { status: "pro", until: null };
 const FREE = { status: "free" };
 
 // Is COD hidden at checkout, for a rule saved from this form?
-function hidesCod({ form, zip, plan = PRO, date = "2026-12-27", total = "100" }) {
+function hidesCod({
+  form,
+  zip = "",
+  country = "IN",
+  plan = PRO,
+  date = "2026-12-27",
+  total = "100",
+  rate = "1.0",
+}) {
   const saved = validateRuleForm({ ...EMPTY_RULE_FORM, ...form });
   assert.ok(saved.ok, JSON.stringify(saved.errors));
   const zips = Array.isArray(zip) ? zip : [zip];
@@ -39,11 +50,11 @@ function hidesCod({ form, zip, plan = PRO, date = "2026-12-27", total = "100" })
       cost: { totalAmount: { amount: total } },
       lines: [],
       deliveryGroups: zips.map((value) => ({
-        deliveryAddress: value === undefined ? null : { countryCode: "IN", zip: value },
+        deliveryAddress: value === undefined ? null : { countryCode: country, zip: value },
       })),
     },
     shop: { localTime: { date } },
-    presentmentCurrencyRate: "1.0",
+    presentmentCurrencyRate: rate,
     paymentMethods: [
       { id: "card", name: "Credit card" },
       { id: "cod", name: "Cash on Delivery (COD)" },
@@ -52,6 +63,9 @@ function hidesCod({ form, zip, plan = PRO, date = "2026-12-27", total = "100" })
       metafield: { value: JSON.stringify(saved.config) },
       zipRule: saved.zipRule && {
         value: JSON.stringify(applyPlan(saved.zipRule, plan)),
+      },
+      countryLimits: saved.countryLimits && {
+        value: JSON.stringify(applyPlanToLimits(saved.countryLimits, plan)),
       },
     },
   });
@@ -183,6 +197,85 @@ test("a cancelled plan works until the last paid day", () => {
   assert.equal(hidesCod({ form, zip: "110001", plan, date: "2027-01-16" }), false);
 });
 
+const limits = (...rows) =>
+  JSON.stringify(
+    rows.map(([country, maximum = "", minimum = ""]) => ({ country, maximum, minimum })),
+  );
+
+test("a country with its own limits ignores the general ones", () => {
+  const form = {
+    threshold: "100",
+    minimumTotal: "10",
+    countryLimits: limits(["HU", "500", "50"], ["RO", "", "5"]),
+  };
+  const hidden = (country, total) => hidesCod({ form, country, total });
+  assert.equal(hidden("HU", "500"), false); // the exact limit keeps COD
+  assert.equal(hidden("HU", "500.01"), true);
+  assert.equal(hidden("HU", "49.99"), true);
+  assert.equal(hidden("RO", "9999"), false); // no maximum for Romania
+  assert.equal(hidden("RO", "4.99"), true);
+  assert.equal(hidden("SK", "101"), true); // not listed: general limits
+  assert.equal(hidden("SK", "9"), true);
+  assert.equal(hidden("SK", "50"), false);
+});
+
+test("limits by country alone, in the buyer's currency", () => {
+  const form = { countryLimits: limits(["HU", "100"]) };
+  assert.equal(hidesCod({ form, country: "HU", total: "39000", rate: "400" }), false);
+  assert.equal(hidesCod({ form, country: "HU", total: "41000", rate: "400" }), true);
+  assert.equal(hidesCod({ form, country: "RO", total: "41000" }), false);
+  assert.equal(hidesCod({ form, country: null, total: "41000" }), false);
+});
+
+test("when Pro ends the listed countries go back to the general limits", () => {
+  const form = { threshold: "100", countryLimits: limits(["HU", "500"]) };
+  assert.equal(hidesCod({ form, country: "HU", total: "300" }), false);
+  assert.equal(hidesCod({ form, country: "HU", total: "300", plan: FREE }), true);
+  const plan = { status: "pro", until: "2027-01-15" };
+  assert.equal(hidesCod({ form, country: "HU", total: "300", plan, date: "2027-01-15" }), false);
+  assert.equal(hidesCod({ form, country: "HU", total: "300", plan, date: "2027-01-16" }), true);
+});
+
+test("limits by country: form validation", () => {
+  const error = (value) =>
+    validateRuleForm({ ...EMPTY_RULE_FORM, countryLimits: value }).errors.countryLimits;
+  assert.match(error(limits(["HU"])), /^Hungary: enter a maximum or a minimum/);
+  assert.match(error(limits(["HU", "-1"])), /^Hungary: enter amounts/);
+  assert.match(error(limits(["HU", "x"])), /^Hungary: enter amounts/);
+  assert.match(error(limits(["HU", "5", "5"])), /^Hungary: the minimum/);
+  for (const value of [limits(["UK", "5"]), limits(["HU", "5"], ["HU", "6"]), "{bad", "{}", "[1]"]) {
+    assert.match(error(value), /could not be read/);
+  }
+  const many = Array.from({ length: MAX_COUNTRY_LIMITS + 1 }, () => ["HU", "5"]);
+  assert.match(error(limits(...many)), /at most 100/);
+  // Only one message for one problem.
+  const { errors } = validateRuleForm({ ...EMPTY_RULE_FORM, countryLimits: limits(["HU"]) });
+  assert.deepEqual(Object.keys(errors), ["countryLimits"]);
+});
+
+test("saved limits open in the form and save the same", () => {
+  const saved = { limits: { HU: { max: 50000, min: 0 }, RO: { min: 20.5 } } };
+  const form = ruleConfigToForm(parseRuleConfig("{}"), {}, null, saved);
+  assert.equal(form.countryLimits, limits(["HU", "50000", "0"], ["RO", "", "20.5"]));
+  assert.deepEqual(validateRuleForm(form).countryLimits, saved);
+  assert.equal(
+    summarizeRule(parseRuleConfig('{"threshold":100}'), "HUF", null, saved),
+    "Hides COD above 100 HUF · above 50,000 HUF or below 0 HUF in HU · below 20.5 HUF in RO",
+  );
+  for (const value of [null, "", "{}", "null", "[]", "{bad", '{"limits":{"HU":{}}}', '{"limits":{"HU":null}}']) {
+    assert.equal(parseCountryLimits(value), null);
+  }
+});
+
+test("the most limits accepted fit in a metafield", () => {
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const rule = { limits: {} };
+  for (let i = 0; i < MAX_COUNTRY_LIMITS; i++) {
+    rule.limits[letters[Math.floor(i / 26)] + letters[i % 26]] = { max: 999999999.99, min: 999999998.99 };
+  }
+  assert.ok(JSON.stringify(applyPlanToLimits(rule, FREE)).length <= 10_000);
+});
+
 test("the free rules are saved exactly as before", () => {
   const form = { ...EMPTY_RULE_FORM, threshold: "100", paymentMethodNames: "Utánvét" };
   const saved = validateRuleForm(form);
@@ -191,6 +284,7 @@ test("the free rules are saved exactly as before", () => {
   // A form without the postal code fields, as today's page sends it.
   delete form.zipMode;
   delete form.zipCodes;
+  delete form.countryLimits;
   assert.deepEqual(validateRuleForm(form), saved);
 });
 
@@ -329,7 +423,7 @@ test("a plan change touches only the postal code rules that need it", async () =
   ];
   const changed = async (plan) => {
     const calls = [];
-    assert.equal(await syncZipRules(fakeAdmin(calls), plan, nodes), true);
+    assert.equal(await syncProRules(fakeAdmin(calls), plan, nodes), true);
     return calls.flatMap(({ variables }) => variables.metafields);
   };
   const ended = await changed(FREE);
@@ -340,4 +434,30 @@ test("a plan change touches only the postal code rules that need it", async () =
   assert.deepEqual(back.map(({ ownerId, value }) => [ownerId, value]), [["b", on]]);
   assert.deepEqual(await changed({ status: "unknown" }), []);
   assert.deepEqual(await changed({ status: "off" }), []);
+});
+
+test("a plan change switches the limits by country too", async () => {
+  const on = '{"limits":{"HU":{"max":500}}}';
+  const off = '{"limits":{"HU":{"max":500}},"until":"1970-01-01"}';
+  const zipOn = '{"zipMode":"hide","zipCodes":"110001"}';
+  const nodes = [
+    { id: "a", countryLimits: { value: on }, zipRule: { value: zipOn } },
+    { id: "b", countryLimits: { value: off } },
+    { id: "c", countryLimits: { value: "{}" } },
+  ];
+  const calls = [];
+  await syncProRules(fakeAdmin(calls), FREE, nodes);
+  await syncProRules(fakeAdmin(calls), PRO, nodes);
+  assert.deepEqual(
+    calls.map(({ variables }) =>
+      variables.metafields.map(({ ownerId, key, value }) => [ownerId, key, value]),
+    ),
+    [
+      [
+        ["a", "zip-rule", '{"zipMode":"hide","zipCodes":"110001","zipUntil":"1970-01-01"}'],
+        ["a", "country-limits", off],
+      ],
+      [["b", "country-limits", on]],
+    ],
+  );
 });

@@ -47,7 +47,8 @@
         "metafield": {
           "value": "{\"threshold\": 50000, \"countryMode\": \"only\", \"countryCodes\": [\"HU\"]}"
         },
-        "zipRule": null
+        "zipRule": null,
+        "countryLimits": null
       }
     },
     "output": {

@@ -19,8 +19,10 @@ import {
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import {
+  COUNTRY_LIMITS_KEY,
   EMPTY_RULE_FORM,
   listCountryOptions,
+  parseCountryLimits,
   parseRuleConfig,
   parseRuleLabels,
   parseZipRule,
@@ -29,8 +31,17 @@ import {
   validateRuleForm,
   ZIP_RULE_KEY,
 } from "../rule-config.server";
-import type { PickedItem, RuleFormErrors } from "../rule-config.server";
-import { applyPlan, plansUrl, readPlan } from "../plan.server";
+import type {
+  CountryLimitRow,
+  PickedItem,
+  RuleFormErrors,
+} from "../rule-config.server";
+import {
+  applyPlan,
+  applyPlanToLimits,
+  plansUrl,
+  readPlan,
+} from "../plan.server";
 import {
   describeInvalid,
   findShortCodes,
@@ -68,7 +79,7 @@ async function readShopCurrency(admin: {
   }
 }
 
-async function readSavedZipRule(
+async function readSavedProRules(
   admin: {
     graphql: (
       query: string,
@@ -79,9 +90,12 @@ async function readSavedZipRule(
 ) {
   const response = await admin.graphql(
     `#graphql
-      query getZipRule($id: ID!) {
+      query getProRules($id: ID!) {
         paymentCustomization(id: $id) {
           zipRule: metafield(namespace: "$app:payment-customization", key: "zip-rule") {
+            value
+          }
+          countryLimits: metafield(namespace: "$app:payment-customization", key: "country-limits") {
             value
           }
         }
@@ -89,7 +103,11 @@ async function readSavedZipRule(
     { variables: { id: `gid://shopify/PaymentCustomization/${id}` } },
   );
   const { data } = await response.json();
-  return parseZipRule(data?.paymentCustomization?.zipRule?.value);
+  const saved = data?.paymentCustomization;
+  return {
+    zipRule: parseZipRule(saved?.zipRule?.value),
+    countryLimits: parseCountryLimits(saved?.countryLimits?.value),
+  };
 }
 
 export const loader = async ({ params, request }: LoaderFunctionArgs) => {
@@ -128,6 +146,9 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
           zipRule: metafield(namespace: "$app:payment-customization", key: "zip-rule") {
             value
           }
+          countryLimits: metafield(namespace: "$app:payment-customization", key: "country-limits") {
+            value
+          }
         }
       }`,
     {
@@ -156,6 +177,7 @@ export const loader = async ({ params, request }: LoaderFunctionArgs) => {
       config,
       parseRuleLabels(customization.labels?.value),
       parseZipRule(customization.zipRule?.value),
+      parseCountryLimits(customization.countryLimits?.value),
     ),
     ...shared,
   };
@@ -181,6 +203,7 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     products: field("products"),
     collections: field("collections"),
     productTags: field("productTags"),
+    countryLimits: field("countryLimits"),
     zipMode: field("zipMode"),
     zipCodes: field("zipCodes"),
     paymentMethodNames: field("paymentMethodNames"),
@@ -216,26 +239,33 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
     });
   }
 
-  // Postal code rule (Pro): on or off according to the plan, checked here
-  // and not in the browser. Without Pro it is saved switched off, so a
-  // merchant whose plan ended can still save the free rules.
-  const savedZipRule = id === "new" ? null : await readSavedZipRule(admin, id);
-  if (validation.zipRule) {
-    const rule = { zipUntil: savedZipRule?.zipUntil, ...validation.zipRule };
+  // Pro rules: on or off according to the plan, checked here and not in the
+  // browser. Without Pro they are saved switched off, so a merchant whose
+  // plan ended can still save the free rules.
+  const { zipRule, countryLimits } = validation;
+  const [saved, plan] = await Promise.all([
+    id === "new" ? null : readSavedProRules(admin, id),
+    zipRule || countryLimits ? readPlan(admin) : null,
+  ]);
+  const saveProRule = (key: string, value: unknown) =>
     metafields.push({
       namespace: "$app:payment-customization",
-      key: ZIP_RULE_KEY,
+      key,
       type: "json",
-      value: JSON.stringify(applyPlan(rule, await readPlan(admin))),
+      value: JSON.stringify(value),
     });
-  } else if (savedZipRule) {
+  if (zipRule && plan) {
+    const rule = { zipUntil: saved?.zipRule?.zipUntil, ...zipRule };
+    saveProRule(ZIP_RULE_KEY, applyPlan(rule, plan));
+  } else if (saved?.zipRule) {
     // Removed from the form: an empty object means "no rule".
-    metafields.push({
-      namespace: "$app:payment-customization",
-      key: ZIP_RULE_KEY,
-      type: "json",
-      value: "{}",
-    });
+    saveProRule(ZIP_RULE_KEY, {});
+  }
+  if (countryLimits && plan) {
+    const rule = { until: saved?.countryLimits?.until, ...countryLimits };
+    saveProRule(COUNTRY_LIMITS_KEY, applyPlanToLimits(rule, plan));
+  } else if (saved?.countryLimits) {
+    saveProRule(COUNTRY_LIMITS_KEY, {});
   }
 
   // --- CREATE: we are on .../new ---
@@ -319,6 +349,14 @@ export const action = async ({ params, request }: ActionFunctionArgs) => {
   return Response.json({ ok: true });
 };
 
+function readRows(json: string): CountryLimitRow[] {
+  try {
+    return JSON.parse(json) as CountryLimitRow[];
+  } catch {
+    return [];
+  }
+}
+
 // The form keeps the picker's selection as a JSON string, like every
 // other field, so the "unsaved changes" check stays a plain comparison.
 function readItems(json: string): PickedItem[] {
@@ -349,6 +387,7 @@ export default function PaymentCustomization() {
   const [products, setProducts] = useState(loaderData.products);
   const [collections, setCollections] = useState(loaderData.collections);
   const [productTags, setProductTags] = useState(loaderData.productTags);
+  const [countryLimits, setCountryLimits] = useState(loaderData.countryLimits);
   const [zipMode, setZipMode] = useState(loaderData.zipMode);
   const [zipCodes, setZipCodes] = useState(loaderData.zipCodes);
   const [csvMessage, setCsvMessage] = useState("");
@@ -379,31 +418,61 @@ export default function PaymentCustomization() {
     const option = countryOptions.find((country) => country.code === code);
     return option ? `${option.name} (${code})` : code;
   };
-  // Adds the picked country and puts the menu back on its placeholder.
-  const addCountry = (field: { value: string }) => {
-    const code = field.value;
-    field.value = "";
-    if (code && !selectedCountries.includes(code)) {
-      setCountryCodes([...selectedCountries, code].join(", "));
-    }
-  };
   // On a closed menu every key pressed changes the value ("Hu" goes
   // through Haiti), so while typing the country is added only on Enter or
   // when leaving the field. A mouse choice is added at once.
   const typingCountry = useRef(false);
-  // Spread on the menu: s-select handles these events, but its types only
-  // declare change, input, focus and blur.
-  const countryMenuEvents = {
-    onPointerDown: () => {
-      typingCountry.current = false;
-    },
-    onKeyDown: (event: KeyboardEvent<HTMLElementTagNameMap["s-select"]>) => {
-      typingCountry.current = event.key !== "Enter";
-      if (event.key === "Enter") {
-        addCountry(event.currentTarget);
+  // Spread on the menu: s-select handles all these events, but its types
+  // only declare change, input, focus and blur.
+  const countryMenuEvents = (add: (code: string) => void) => {
+    // Adds the picked country and puts the menu back on its placeholder.
+    const pick = (field: { value: string }) => {
+      const code = field.value;
+      field.value = "";
+      if (code) {
+        add(code);
       }
-    },
+    };
+    return {
+      onPointerDown: () => {
+        typingCountry.current = false;
+      },
+      onKeyDown: (event: KeyboardEvent<HTMLElementTagNameMap["s-select"]>) => {
+        typingCountry.current = event.key !== "Enter";
+        if (event.key === "Enter") {
+          pick(event.currentTarget);
+        }
+      },
+      onChange: (event: { currentTarget: { value: string } }) => {
+        if (!typingCountry.current) {
+          pick(event.currentTarget);
+        }
+      },
+      onBlur: (event: { currentTarget: { value: string } }) =>
+        pick(event.currentTarget),
+    };
   };
+  const addCountry = (code: string) => {
+    if (!selectedCountries.includes(code)) {
+      setCountryCodes([...selectedCountries, code].join(", "));
+    }
+  };
+
+  // Limits by country (Pro): one row per country, amounts as typed.
+  const limitRows = readRows(countryLimits);
+  const saveRows = (rows: CountryLimitRow[]) =>
+    setCountryLimits(JSON.stringify(rows));
+  const addLimit = (country: string) => {
+    if (!limitRows.some((row) => row.country === country)) {
+      saveRows([...limitRows, { country, maximum: "", minimum: "" }]);
+    }
+  };
+  const editLimit = (country: string, change: Partial<CountryLimitRow>) =>
+    saveRows(
+      limitRows.map((row) =>
+        row.country === country ? { ...row, ...change } : row,
+      ),
+    );
 
   const pickedItems = [
     ...readItems(products).map((item) => ({ ...item, type: "product" })),
@@ -459,6 +528,8 @@ export default function PaymentCustomization() {
 
   const { plan } = loaderData;
   const hasSavedZipRule = loaderData.zipMode !== "all";
+  const hasSavedLimits = loaderData.countryLimits !== "[]";
+  const hasSavedProRule = hasSavedZipRule || hasSavedLimits;
   const zipList = useMemo(() => parseZipCodes(zipCodes), [zipCodes]);
   const prefixes = zipList.codes.filter((code) => code.endsWith("*")).length;
   const shortCodes = useMemo(() => findShortCodes(zipList.codes), [zipList]);
@@ -504,6 +575,7 @@ export default function PaymentCustomization() {
     products !== loaderData.products ||
     collections !== loaderData.collections ||
     productTags !== loaderData.productTags ||
+    countryLimits !== loaderData.countryLimits ||
     zipMode !== loaderData.zipMode ||
     zipCodes !== loaderData.zipCodes ||
     paymentMethodNames !== loaderData.paymentMethodNames;
@@ -520,6 +592,7 @@ export default function PaymentCustomization() {
     setProducts(loaderData.products);
     setCollections(loaderData.collections);
     setProductTags(loaderData.productTags);
+    setCountryLimits(loaderData.countryLimits);
     setZipMode(loaderData.zipMode);
     setZipCodes(loaderData.zipCodes);
     setCsvMessage("");
@@ -592,6 +665,7 @@ export default function PaymentCustomization() {
         products,
         collections,
         productTags,
+        countryLimits,
         zipMode,
         zipCodes,
         paymentMethodNames,
@@ -610,6 +684,7 @@ export default function PaymentCustomization() {
     setProducts(loaderData.products);
     setCollections(loaderData.collections);
     setProductTags(loaderData.productTags);
+    setCountryLimits(loaderData.countryLimits);
     setZipMode(loaderData.zipMode);
     setZipCodes(loaderData.zipCodes);
     setCsvMessage("");
@@ -693,13 +768,7 @@ export default function PaymentCustomization() {
               details="Select a country to add it to the list. Repeat to add more."
               value=""
               error={fieldErrors.countryCodes}
-              {...countryMenuEvents}
-              onChange={(event) => {
-                if (!typingCountry.current) {
-                  addCountry(event.currentTarget);
-                }
-              }}
-              onBlur={(event) => addCountry(event.currentTarget)}
+              {...countryMenuEvents(addCountry)}
             >
               {countryOptions
                 .filter(({ code }) => !selectedCountries.includes(code))
@@ -801,13 +870,13 @@ export default function PaymentCustomization() {
         </s-stack>
       </s-section>
 
-      {(plan.status !== "off" || hasSavedZipRule) && (
-        <s-section heading="Delivery postal code (Pro)">
+      {(plan.status !== "off" || hasSavedProRule) && (
+        <s-section heading="Pro plan">
           <s-stack direction="block" gap="base">
-            {plan.status === "free" && hasSavedZipRule && (
-              <s-banner tone="warning" heading="This rule is off">
+            {plan.status === "free" && hasSavedProRule && (
+              <s-banner tone="warning" heading="These rules are off">
                 <s-paragraph>
-                  It needs the Pro plan, which is not active. Your list is saved
+                  They need the Pro plan, which is not active. They are saved,
                   and the other rules keep working.
                 </s-paragraph>
               </s-banner>
@@ -816,8 +885,9 @@ export default function PaymentCustomization() {
             {plan.status === "free" && (
               <s-stack direction="block" gap="base">
                 <s-paragraph>
-                  Hide Cash on Delivery in the postal codes you choose, or offer
-                  it only there. All the other rules are free and stay free.
+                  Set a different maximum and minimum for each country, and hide
+                  Cash on Delivery in the postal codes you choose, or offer it
+                  only there. All the other rules are free and stay free.
                 </s-paragraph>
                 <s-button href={loaderData.plansUrl} target="_top">
                   See plans
@@ -830,6 +900,74 @@ export default function PaymentCustomization() {
                 Your plan could not be checked right now. Reload the page to try
                 again.
               </s-paragraph>
+            )}
+
+            {(plan.status === "pro" || hasSavedLimits) && (
+              <s-stack direction="block" gap="base">
+                <s-heading>Limits by country</s-heading>
+                <s-paragraph>
+                  {`The countries you add here use their own maximum and minimum instead of the general ones above. Leave an amount empty for no limit. Amounts are in your store currency (${currencyLabel}).`}
+                </s-paragraph>
+                {fieldErrors.countryLimits && (
+                  <s-banner tone="critical" heading="Couldn't save">
+                    <s-paragraph>{fieldErrors.countryLimits}</s-paragraph>
+                  </s-banner>
+                )}
+                {limitRows.map(({ country, maximum, minimum }) => (
+                  <s-grid
+                    key={country}
+                    gridTemplateColumns="1fr 1fr auto"
+                    gap="base"
+                    alignItems="end"
+                  >
+                    <s-number-field
+                      label={`${countryLabel(country)}: maximum`}
+                      value={maximum}
+                      min={0}
+                      inputMode="decimal"
+                      onInput={(event) =>
+                        editLimit(country, { maximum: event.currentTarget.value })
+                      }
+                    />
+                    <s-number-field
+                      label={`${countryLabel(country)}: minimum`}
+                      value={minimum}
+                      min={0}
+                      inputMode="decimal"
+                      onInput={(event) =>
+                        editLimit(country, { minimum: event.currentTarget.value })
+                      }
+                    />
+                    <s-button
+                      accessibilityLabel={`Remove ${countryLabel(country)}`}
+                      onClick={() =>
+                        saveRows(
+                          limitRows.filter((row) => row.country !== country),
+                        )
+                      }
+                    >
+                      Remove
+                    </s-button>
+                  </s-grid>
+                ))}
+                <s-select
+                  label="Add a country"
+                  placeholder="Select a country to add"
+                  value=""
+                  {...countryMenuEvents(addLimit)}
+                >
+                  {countryOptions
+                    .filter(
+                      ({ code }) =>
+                        !limitRows.some(({ country }) => country === code),
+                    )
+                    .map(({ code }) => (
+                      <s-option key={code} value={code}>
+                        {countryLabel(code)}
+                      </s-option>
+                    ))}
+                </s-select>
+              </s-stack>
             )}
 
             {(plan.status === "pro" || hasSavedZipRule) && (

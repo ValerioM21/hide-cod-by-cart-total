@@ -16,6 +16,14 @@ type Entry = {
 const ENTRIES: Entry[] = [
   {
     date: "December 30, 2026",
+    title: "Pro plan: a different limit for each country",
+    changes: [
+      "Set a maximum and a minimum cart total for single countries, for example 50,000 for Hungary and 20,000 for Romania. Every other country keeps the general limits.",
+      "Included in the Pro plan, together with the rules by postal code. If the plan ends, those countries go back to the general limits.",
+    ],
+  },
+  {
+    date: "December 30, 2026",
     title: "Pro plan: rules by postal code",
     changes: [
       "Hide Cash on Delivery in the postal codes (PIN codes, ZIP codes) you choose, or offer it only there.",

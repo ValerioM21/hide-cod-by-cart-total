@@ -50,7 +50,8 @@
         "metafield": {
           "value": "{\"countryMode\": \"hide\", \"countryCodes\": [\"RO\"]}"
         },
-        "zipRule": null
+        "zipRule": null,
+        "countryLimits": null
       }
     },
     "output": {

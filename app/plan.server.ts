@@ -1,4 +1,4 @@
-// The store's plan: Free, or Pro (postal code rule). Plans, prices and
+// The store's plan: Free, or Pro (postal code rule and limits by country). Plans, prices and
 // charges live in Shopify App Pricing; the app only asks which one is
 // active and never charges anyone itself.
 //
@@ -7,8 +7,13 @@
 // while the merchant has paid until the end of the month.
 // https://shopify.dev/docs/apps/launch/billing/shopify-app-pricing
 
-import { parseZipRule, ZIP_RULE_KEY } from "./rule-config.server.ts";
-import type { ZipRule } from "./rule-config.server.ts";
+import {
+  COUNTRY_LIMITS_KEY,
+  parseCountryLimits,
+  parseZipRule,
+  ZIP_RULE_KEY,
+} from "./rule-config.server.ts";
+import type { CountryLimits, ZipRule } from "./rule-config.server.ts";
 
 export type Plan =
   // No Partner API token on this server: Pro is not offered anywhere.
@@ -148,13 +153,21 @@ export async function readPlan(
   }
 }
 
-// The rule as it must be saved for this plan. When the plan is not known
-// it is returned unchanged.
-export function applyPlan(rule: ZipRule, plan: Plan): ZipRule {
+// Last day of the Pro rules for this plan. null = no end; undefined = the
+// plan is not known, so what is saved must not change.
+function lastProDay(plan: Plan): string | null | undefined {
   if (plan.status === "off" || plan.status === "unknown") {
+    return undefined;
+  }
+  return plan.status === "pro" ? plan.until : ENDED;
+}
+
+// The rule as it must be saved for this plan.
+export function applyPlan(rule: ZipRule, plan: Plan): ZipRule {
+  const until = lastProDay(plan);
+  if (until === undefined) {
     return rule;
   }
-  const until = plan.status === "pro" ? plan.until : ENDED;
   return {
     zipMode: rule.zipMode,
     zipCodes: rule.zipCodes,
@@ -162,38 +175,62 @@ export function applyPlan(rule: ZipRule, plan: Plan): ZipRule {
   };
 }
 
-// Switches the postal code rules on or off after a plan change. Touches
-// only their own metafield: the free rules are never rewritten from here.
-// Returns false if Shopify refused the change.
-export async function syncZipRules(
+export function applyPlanToLimits(
+  rule: CountryLimits,
+  plan: Plan,
+): CountryLimits {
+  const until = lastProDay(plan);
+  if (until === undefined) {
+    return rule;
+  }
+  return { limits: rule.limits, ...(until === null ? {} : { until }) };
+}
+
+// Switches the Pro rules on or off after a plan change. Touches only their
+// own metafields: the free rules are never rewritten from here. Returns
+// false if Shopify refused the change.
+export async function syncProRules(
   admin: Admin,
   plan: Plan,
-  customizations: { id: string; zipRule?: { value: string } | null }[],
+  customizations: {
+    id: string;
+    zipRule?: { value: string } | null;
+    countryLimits?: { value: string } | null;
+  }[],
 ): Promise<boolean> {
-  const metafields = customizations.flatMap(({ id, zipRule }) => {
-    const rule = parseZipRule(zipRule?.value);
-    if (rule === null) {
-      return [];
+  const metafields = customizations.flatMap((customization) => {
+    const changes: { key: string; value: string }[] = [];
+
+    const zipRule = parseZipRule(customization.zipRule?.value);
+    if (zipRule !== null) {
+      const updated = applyPlan(zipRule, plan);
+      if (updated.zipUntil !== zipRule.zipUntil) {
+        changes.push({ key: ZIP_RULE_KEY, value: JSON.stringify(updated) });
+      }
     }
-    const updated = applyPlan(rule, plan);
-    return updated.zipUntil === rule.zipUntil
-      ? []
-      : [
-          {
-            ownerId: id,
-            namespace: "$app:payment-customization",
-            key: ZIP_RULE_KEY,
-            type: "json",
-            value: JSON.stringify(updated),
-          },
-        ];
+
+    const limits = parseCountryLimits(customization.countryLimits?.value);
+    if (limits !== null) {
+      const updated = applyPlanToLimits(limits, plan);
+      if (updated.until !== limits.until) {
+        changes.push({ key: COUNTRY_LIMITS_KEY, value: JSON.stringify(updated) });
+      }
+    }
+
+    return changes.map(({ key, value }) => ({
+      ownerId: customization.id,
+      namespace: "$app:payment-customization",
+      key,
+      type: "json",
+      value,
+    }));
   });
 
   // metafieldsSet takes at most 25 at a time.
   for (let start = 0; start < metafields.length; start += 25) {
     const response = await admin.graphql(
       `#graphql
-        mutation saveZipRules($metafields: [MetafieldsSetInput!]!) {
+        mutation saveProRules($metafields: [MetafieldsSetInput!]!) {
           metafieldsSet(metafields: $metafields) {
             userErrors {
               field
@@ -206,7 +243,7 @@ export async function syncZipRules(
     const { data } = await response.json();
     const errors = data?.metafieldsSet?.userErrors;
     if (!errors || errors.length > 0) {
-      console.error("[plan] postal code rules not updated", errors);
+      console.error("[plan] Pro rules not updated", errors);
       return false;
     }
   }

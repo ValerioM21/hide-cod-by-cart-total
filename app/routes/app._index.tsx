@@ -6,12 +6,17 @@ import { useEffect, useState } from "react";
 import { Link, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { parseRuleConfig, parseZipRule, summarizeRule } from "../rule-config.server";
+import {
+  parseCountryLimits,
+  parseRuleConfig,
+  parseZipRule,
+  summarizeRule,
+} from "../rule-config.server";
 import {
   PLAN_CHANGE_TIMEOUT_MS,
   plansUrl,
   readPlan,
-  syncZipRules,
+  syncProRules,
 } from "../plan.server";
 
 // The :functionId route segment is pass-through: the edit loader never
@@ -47,7 +52,7 @@ type CustomizationRow = {
   // when the metafield is missing or malformed. Same parsing as the
   // edit loader and the Function.
   summary: string;
-  zipRuleOff: boolean; // saved, but the Pro plan is not active
+  proRulesOff: boolean; // saved, but the Pro plan is not active
 };
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -77,6 +82,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             zipRule: metafield(namespace: "$app:payment-customization", key: "zip-rule") {
               value
             }
+            countryLimits: metafield(namespace: "$app:payment-customization", key: "country-limits") {
+              value
+            }
           }
         }
       }`,
@@ -103,18 +111,19 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     currencyCode = "";
   }
 
-  // Merchants land here after choosing a plan: align the postal code rules
+  // Merchants land here after choosing a plan: align the Pro rules
   // now, without waiting for the webhook, which can take minutes.
   const plan = await planPromise;
   try {
-    await syncZipRules(admin, plan, nodes);
+    await syncProRules(admin, plan, nodes);
   } catch (error) {
     // The list must open anyway; the next visit tries again.
-    console.error("[plan] postal code rules not updated", error);
+    console.error("[plan] Pro rules not updated", error);
   }
 
   const customizations: CustomizationRow[] = nodes.map((node: any) => {
     const zipRule = parseZipRule(node.zipRule?.value);
+    const countryLimits = parseCountryLimits(node.countryLimits?.value);
     return {
       // Strip the GID to its numeric part, matching the create redirect,
       // so links match what the edit loader expects.
@@ -125,8 +134,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         parseRuleConfig(node.metafield?.value),
         currencyCode,
         zipRule,
+        countryLimits,
       ),
-      zipRuleOff: zipRule !== null && plan.status === "free",
+      proRulesOff:
+        (zipRule !== null || countryLimits !== null) && plan.status === "free",
     };
   });
 
@@ -257,10 +268,11 @@ export default function Index() {
                 {" · "}
                 {c.summary}
               </s-paragraph>
-              {c.zipRuleOff && (
+              {c.proRulesOff && (
                 <s-paragraph>
-                  The postal code rule is off because the Pro plan is not
-                  active. The list is saved and the other rules keep working.
+                  The Pro rules (postal codes, limits by country) are off
+                  because the Pro plan is not active. They are saved, and the
+                  other rules keep working.
                 </s-paragraph>
               )}
               <Link to={`${BASE_PATH}/${c.id}`}>Edit</Link>
@@ -273,9 +285,10 @@ export default function Index() {
         <s-section heading="Pro plan">
           <s-stack direction="block" gap="base">
             <s-paragraph>
-              Hide Cash on Delivery in the postal codes you choose, or offer it
-              only there. Whole areas with a prefix such as 1100*, long lists
-              from a CSV file. All the other rules are free and stay free.
+              Set a different maximum and minimum for each country, and hide
+              Cash on Delivery in the postal codes you choose, or offer it only
+              there. Whole areas with a prefix such as 1100*, long lists from a
+              CSV file. All the other rules are free and stay free.
             </s-paragraph>
             <s-button href={plansUrl} target="_top">
               See plans
@@ -298,8 +311,8 @@ export default function Index() {
           <s-stack direction="block" gap="base">
             <s-paragraph>
               {plan.until === null
-                ? "Active. You can add a postal code rule to any customization."
-                : `Active until ${plan.until}. After that day the postal code rules switch off; the other rules keep working.`}
+                ? "Active. You can add limits by country and a postal code rule to any customization."
+                : `Active until ${plan.until}. After that day the limits by country and the postal code rules switch off; the other rules keep working.`}
             </s-paragraph>
             <s-button href={plansUrl} target="_top">
               Manage plan

@@ -46,7 +46,8 @@
         "metafield": {
           "value": "{\"threshold\": 50000}"
         },
-        "zipRule": null
+        "zipRule": null,
+        "countryLimits": null
       }
     },
     "output": {

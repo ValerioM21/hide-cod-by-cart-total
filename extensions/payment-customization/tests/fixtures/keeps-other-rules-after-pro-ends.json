@@ -52,7 +52,8 @@
         },
         "zipRule": {
           "value": "{\"zipMode\": \"hide\", \"zipCodes\": \"110001\", \"zipUntil\": \"2026-12-26\"}"
-        }
+        },
+        "countryLimits": null
       }
     },
     "output": {
